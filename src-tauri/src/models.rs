@@ -1,0 +1,286 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DbEngine {
+    Mysql,
+    Postgresql,
+    Sqlite,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EnvTag {
+    Dev,
+    Staging,
+    Prod,
+}
+
+impl Default for EnvTag {
+    fn default() -> Self {
+        EnvTag::Dev
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionProfile {
+    pub id: String,
+    pub name: String,
+    pub engine: DbEngine,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub database: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub save_password: bool,
+    #[serde(default)]
+    pub sqlite_path: String,
+    #[serde(default)]
+    pub is_read_only: bool,
+    #[serde(default)]
+    pub environment: EnvTag,
+    #[serde(default)]
+    pub color_tag: String,
+    #[serde(default)]
+    pub use_ssh_tunnel: bool,
+    #[serde(default)]
+    pub ssh_host: String,
+    #[serde(default)]
+    pub ssh_port: u16,
+    #[serde(default)]
+    pub ssh_user: String,
+    #[serde(default)]
+    pub ssh_identity_file: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnMeta {
+    pub name: String,
+    pub data_type: String,
+    pub is_nullable: bool,
+    pub default_value: Option<String>,
+    pub is_primary_key: bool,
+    pub logical_comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKeyMeta {
+    pub constraint_name: String,
+    pub source_column: String,
+    pub target_table: String,
+    pub target_column: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableMeta {
+    pub schema: String,
+    pub name: String,
+    pub table_type: String, // "TABLE" or "VIEW"
+    pub logical_comment: Option<String>,
+    pub columns: Vec<ColumnMeta>,
+    pub foreign_keys: Vec<ForeignKeyMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexMeta {
+    pub schema: String,
+    pub table_name: String,
+    pub name: String,
+    pub columns: Vec<String>,
+    pub is_unique: bool,
+    pub ddl: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerMeta {
+    pub schema: String,
+    pub table_name: String,
+    pub name: String,
+    pub timing: String,
+    pub event: String,
+    pub ddl: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaSnapshot {
+    pub profile_id: String,
+    pub active_schema: String,
+    pub available_schemas: Vec<String>,
+    pub tables: Vec<TableMeta>,
+    #[serde(default)]
+    pub indexes: Vec<IndexMeta>,
+    #[serde(default)]
+    pub triggers: Vec<TriggerMeta>,
+    pub is_read_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub affected_rows: Option<u64>,
+    pub status_message: String,
+    pub execution_time_ms: f64,
+    pub is_error: bool,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlErrorLocation {
+    pub line_number: usize,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub token_start: Option<usize>,
+    pub token_end: Option<usize>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchStatementItem {
+    pub sql: String,
+    pub preview: String,
+    pub result: QueryResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExecutionResponse {
+    pub items: Vec<BatchStatementItem>,
+    pub total_ms: f64,
+    pub first_error: Option<SqlErrorLocation>,
+    #[serde(default)]
+    pub total_statements: usize,
+    #[serde(default)]
+    pub stopped_at_index: Option<usize>,
+    #[serde(default)]
+    pub in_transaction: bool,
+    /// Authoritative transaction state: `"open"`, `"closed"`, or `"unknown"`.
+    #[serde(default)]
+    pub transaction_state: String,
+    #[serde(default)]
+    pub auto_rolled_back: bool,
+    #[serde(default)]
+    pub aborted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlFileEntry {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBatchItemSummary {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    /// `"ok"` | `"error"` | `"pending"` | `"aborted"`
+    pub status: String,
+    pub statements_total: usize,
+    pub statements_executed: usize,
+    pub affected_rows: u64,
+    pub elapsed_ms: f64,
+    pub stopped_at_statement: Option<usize>,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBatchProgressEvent {
+    pub job_id: String,
+    pub current_file_index: usize,
+    pub total_files: usize,
+    pub current_file_name: String,
+    pub current_stmt_index: usize,
+    pub total_stmts_in_file: usize,
+    pub preview: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBatchExecutionResponse {
+    pub files: Vec<FileBatchItemSummary>,
+    pub total_ms: f64,
+    pub total_affected_rows: u64,
+    pub stopped_at_file_index: Option<usize>,
+    pub stopped_at_statement: Option<usize>,
+    pub in_transaction: bool,
+    /// `"open"` | `"closed"` | `"unknown"`
+    pub transaction_state: String,
+    pub auto_rolled_back: bool,
+    pub aborted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlProgressEvent {
+    pub tab_id: String,
+    pub current_index: usize,
+    pub total_count: usize,
+    pub preview: String,
+    pub completed_logs: Vec<String>,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DumpProgressEvent {
+    pub current_index: usize,
+    pub total_tables: usize,
+    pub current_table: String,
+    pub exported_rows: usize,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DmlProgressEvent {
+    pub job_id: String,
+    pub current_index: usize,
+    pub total_count: usize,
+    pub preview: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub id: String,
+    pub timestamp: String,
+    pub profile_name: String,
+    pub engine: DbEngine,
+    pub sql: String,
+    pub status: String,
+    pub is_error: bool,
+    pub execution_time_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XlsxSheetInput {
+    pub sheet_title: String,
+    pub columns: Vec<String>,
+    pub logical_headers: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+}

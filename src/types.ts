@@ -1,0 +1,238 @@
+export type DbEngine = "mysql" | "postgresql" | "sqlite";
+export type EnvTag = "dev" | "staging" | "prod";
+export type SqlDelimiter = ";" | "/" | "GO";
+
+export interface ConnectionProfile {
+  id: string;
+  name: string;
+  engine: DbEngine;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  savePassword: boolean;
+  sqlitePath: string;
+  isReadOnly: boolean;
+  environment: EnvTag;
+  colorTag: string;
+  useSshTunnel: boolean;
+  sshHost: string;
+  sshPort: number;
+  sshUser: string;
+  sshIdentityFile: string;
+}
+
+export interface ColumnMeta {
+  name: string;
+  dataType: string;
+  isNullable: boolean;
+  defaultValue: string | null;
+  isPrimaryKey: boolean;
+  logicalComment: string | null;
+}
+
+export interface ForeignKeyMeta {
+  constraintName: string;
+  sourceColumn: string;
+  targetTable: string;
+  targetColumn: string;
+}
+
+export interface TableMeta {
+  schema: string;
+  name: string;
+  tableType: "TABLE" | "VIEW" | string;
+  logicalComment: string | null;
+  columns: ColumnMeta[];
+  foreignKeys: ForeignKeyMeta[];
+}
+
+export interface IndexMeta {
+  schema: string;
+  tableName: string;
+  name: string;
+  columns: string[];
+  isUnique: boolean;
+  ddl: string;
+}
+
+export interface TriggerMeta {
+  schema: string;
+  tableName: string;
+  name: string;
+  timing: string;
+  event: string;
+  ddl: string;
+}
+
+export interface SchemaSnapshot {
+  profileId: string;
+  activeSchema: string;
+  availableSchemas: string[];
+  tables: TableMeta[];
+  indexes?: IndexMeta[];
+  triggers?: TriggerMeta[];
+  isReadOnly: boolean;
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: (string | null)[][];
+  affectedRows: number | null;
+  statusMessage: string;
+  executionTimeMs: number;
+  isError: boolean;
+  truncated?: boolean;
+}
+
+export interface SqlErrorLocation {
+  lineNumber: number;
+  lineStart: number;
+  lineEnd: number;
+  tokenStart: number | null;
+  tokenEnd: number | null;
+  message: string;
+}
+
+export interface BatchStatementItem {
+  sql: string;
+  preview: string;
+  result: QueryResult;
+}
+
+export type TransactionState = "open" | "closed" | "unknown";
+
+export interface BatchExecutionResponse {
+  items: BatchStatementItem[];
+  totalMs: number;
+  firstError: SqlErrorLocation | null;
+  totalStatements?: number;
+  stoppedAtIndex?: number | null;
+  inTransaction?: boolean;
+  transactionState?: TransactionState;
+  autoRolledBack?: boolean;
+  aborted?: boolean;
+}
+
+export interface SqlFileEntry {
+  path: string;
+  name: string;
+  sizeBytes: number;
+}
+
+export interface FileBatchItemSummary {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  status: "ok" | "error" | "pending" | "aborted" | string;
+  statementsTotal: number;
+  statementsExecuted: number;
+  affectedRows: number;
+  elapsedMs: number;
+  stoppedAtStatement: number | null;
+  errorMessage: string | null;
+}
+
+export interface FileBatchProgressEvent {
+  jobId: string;
+  currentFileIndex: number;
+  totalFiles: number;
+  currentFileName: string;
+  currentStmtIndex: number;
+  totalStmtsInFile: number;
+  preview: string;
+  done: boolean;
+}
+
+export interface FileBatchExecutionResponse {
+  files: FileBatchItemSummary[];
+  totalMs: number;
+  totalAffectedRows: number;
+  stoppedAtFileIndex: number | null;
+  stoppedAtStatement: number | null;
+  inTransaction: boolean;
+  transactionState: TransactionState;
+  autoRolledBack: boolean;
+  aborted: boolean;
+}
+
+export interface SqlProgressEvent {
+  tabId: string;
+  currentIndex: number;
+  totalCount: number;
+  preview: string;
+  completedLogs: string[];
+  done: boolean;
+}
+
+export interface DumpProgressEvent {
+  currentIndex: number;
+  totalTables: number;
+  currentTable: string;
+  exportedRows: number;
+  done: boolean;
+}
+
+export interface DmlProgressEvent {
+  jobId: string;
+  currentIndex: number;
+  totalCount: number;
+  preview: string;
+  done: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  timestamp: string;
+  profileName: string;
+  engine: DbEngine;
+  sql: string;
+  status: string;
+  isError: boolean;
+  executionTimeMs: number;
+}
+
+export interface XlsxSheetInput {
+  sheetTitle: string;
+  columns: string[];
+  logicalHeaders: string[];
+  rows: (string | null)[][];
+}
+
+export interface SqlTabDoc {
+  id: string;
+  kind: "sql" | "table" | "er";
+  title: string;
+  sql: string;
+  filePath?: string | null;
+  tableMeta?: TableMeta | null;
+  boundProfileId: string | null;
+  isDirty: boolean;
+  lastBatch: BatchStatementItem[];
+  lastTotalMs: number;
+  errorLocation: SqlErrorLocation | null;
+}
+
+export const ENV_META: Record<EnvTag, { label: string; color: string }> = {
+  dev: { label: "開発", color: "#1c8c58" },
+  staging: { label: "検証", color: "#c97a16" },
+  prod: { label: "本番", color: "#d13438" },
+};
+
+const COLOR_TAG_MAP: Record<string, string> = {
+  blue: "#2d7ff9",
+  green: "#1fa368",
+  amber: "#d98218",
+  red: "#d93b42",
+  purple: "#8e5af7",
+  teal: "#17a398",
+  pink: "#e04f8a",
+};
+
+export function resolveProfileAccent(p: ConnectionProfile): string {
+  const tag = (p.colorTag || "").trim().toLowerCase();
+  if (tag.startsWith("#")) return tag;
+  if (COLOR_TAG_MAP[tag]) return COLOR_TAG_MAP[tag];
+  return ENV_META[p.environment]?.color ?? "#2563eb";
+}

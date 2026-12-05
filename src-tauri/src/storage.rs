@@ -1,0 +1,479 @@
+use crate::models::{ConnectionProfile, DbEngine, EnvTag, HistoryEntry};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex as StdMutex;
+
+static HISTORY_LOCK: StdMutex<()> = StdMutex::new(());
+
+pub fn config_dir() -> PathBuf {
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("kirisql-tauri");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn load_profiles() -> Vec<ConnectionProfile> {
+    let path = config_dir().join("profiles.json");
+    if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(mut list) = serde_json::from_str::<Vec<ConnectionProfile>>(&text) {
+            if !list.is_empty() {
+                #[cfg(target_os = "macos")]
+                {
+                    let mut needs_rewrite = false;
+                    for p in &mut list {
+                        if p.save_password {
+                            if !p.password.is_empty() {
+                                // Auto-migrate legacy plaintext password into macOS Keychain
+                                if keychain_set_password(&p.id, &p.password) {
+                                    needs_rewrite = true;
+                                }
+                            } else if let Some(kc_pwd) = keychain_get_password(&p.id) {
+                                p.password = kc_pwd;
+                            }
+                        } else if !p.password.is_empty() {
+                            p.password.clear();
+                            needs_rewrite = true;
+                        }
+                    }
+                    if needs_rewrite {
+                        let _ = save_profiles(&list);
+                    }
+                }
+                return list;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(migrated) = import_legacy_swift_profiles() {
+            if !migrated.is_empty() {
+                let _ = save_profiles(&migrated);
+                return migrated;
+            }
+        }
+    }
+    Vec::new()
+}
+
+pub fn force_import_legacy_profiles() -> Result<Vec<ConnectionProfile>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let migrated = import_legacy_swift_profiles()?;
+        if migrated.is_empty() {
+            return Err("旧 KiriSQL (jp.kirisql.mac) の接続設定が見つかりませんでした。".to_string());
+        }
+        let mut existing = {
+            let path = config_dir().join("profiles.json");
+            fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Vec<ConnectionProfile>>(&t).ok())
+                .unwrap_or_default()
+        };
+        for mp in migrated {
+            if let Some(pos) = existing.iter().position(|e| e.id == mp.id) {
+                existing[pos] = mp;
+            } else {
+                existing.push(mp);
+            }
+        }
+        save_profiles(&existing)?;
+        Ok(existing)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("macOS 専用の引き継ぎ機能です。".to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "macos")]
+fn extract_xml_plist_data_b64(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let start = xml.find(&needle)? + needle.len();
+    let rest = &xml[start..];
+    let data_open = rest.find("<data>")? + "<data>".len();
+    let after_open = &rest[data_open..];
+    let data_close = after_open.find("</data>")?;
+    Some(after_open[..data_close].trim().to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn try_decrypt_legacy_vault(plist_xml: &str) -> HashMap<String, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let Some(home) = dirs::home_dir() else {
+        return HashMap::new();
+    };
+    let support_dir = home.join("Library/Application Support/KiriSQL");
+    let master_key_path = support_dir.join(".master.key");
+    let vault_path = support_dir.join("credentials.vault");
+
+    let key_b64 = extract_xml_plist_data_b64(plist_xml, "jp.kirisql.vault.key.v1")
+        .unwrap_or_default()
+        .replace(['\n', '\r', '\t', ' '], "");
+    let blob_b64 = extract_xml_plist_data_b64(plist_xml, "jp.kirisql.vault.blob.v1")
+        .unwrap_or_default()
+        .replace(['\n', '\r', '\t', ' '], "");
+
+    let swift_script = format!(
+        r#"
+import Foundation
+import CryptoKit
+
+let keyPath = {:?}
+let vaultPath = {:?}
+let fallbackKeyB64 = {:?}
+let fallbackBlobB64 = {:?}
+
+let keyData = (try? Data(contentsOf: URL(fileURLWithPath: keyPath)))
+    ?? Data(base64Encoded: fallbackKeyB64)
+guard let rawKey = keyData, rawKey.count == 32 else {{ exit(0) }}
+
+let symKey = HKDF<SHA256>.deriveKey(
+    inputKeyMaterial: SymmetricKey(data: rawKey),
+    salt: Data("jp.kirisql.mac.vault.v1".utf8),
+    info: Data("credentials".utf8),
+    outputByteCount: 32
+)
+
+let blobs: [Data] = [
+    Data(base64Encoded: fallbackBlobB64),
+    try? Data(contentsOf: URL(fileURLWithPath: vaultPath))
+].compactMap {{ $0 }}.filter {{ !$0.isEmpty }}
+
+for blob in blobs {{
+    if let box = try? AES.GCM.SealedBox(combined: blob),
+       let plain = try? AES.GCM.open(box, using: symKey),
+       let str = String(data: plain, encoding: .utf8) {{
+        print(str)
+        exit(0)
+    }}
+}}
+"#,
+        master_key_path.to_string_lossy(),
+        vault_path.to_string_lossy(),
+        key_b64,
+        blob_b64
+    );
+
+    let Ok(mut child) = Command::new("/usr/bin/swift")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return HashMap::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(swift_script.as_bytes());
+    }
+    let Ok(output) = child.wait_with_output() else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str::<HashMap<String, String>>(stdout.trim()).unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
+    use std::process::Command;
+
+    let home = dirs::home_dir().ok_or_else(|| "ホームディレクトリを取得できません。".to_string())?;
+    let plist_path = home.join("Library/Preferences/jp.kirisql.mac.plist");
+    if !plist_path.exists() {
+        return Err(format!("旧設定ファイルが見つかりません: {}", plist_path.display()));
+    }
+
+    let out = Command::new("/usr/bin/plutil")
+        .arg("-convert")
+        .arg("xml1")
+        .arg("-o")
+        .arg("-")
+        .arg(&plist_path)
+        .output()
+        .map_err(|e| format!("plutil 実行エラー: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("jp.kirisql.mac.plist のXML変換に失敗しました: {}", stderr.trim()));
+    }
+
+    let plist_xml = String::from_utf8_lossy(&out.stdout);
+    let b64 = extract_xml_plist_data_b64(&plist_xml, "jp.kirisql.savedProfiles.v4")
+        .ok_or_else(|| "jp.kirisql.savedProfiles.v4 が plist 内に見つかりません。".to_string())?;
+
+    let raw_bytes = decode_base64_simple(&b64)
+        .ok_or_else(|| "保存済みプロファイルのBase64デコードに失敗しました。".to_string())?;
+
+    let arr: Vec<Value> = serde_json::from_slice(&raw_bytes)
+        .map_err(|e| format!("旧プロファイルJSON解析エラー: {e}"))?;
+
+    // Best-effort password vault decryption (non-fatal if swift/vault fails)
+    let secrets = try_decrypt_legacy_vault(&plist_xml);
+
+    let mut result = Vec::with_capacity(arr.len());
+    for item in arr {
+        let get_str = |k: &str| -> String {
+            item.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let get_bool = |k: &str| -> bool {
+            item.get(k).and_then(|v| v.as_bool()).unwrap_or(false)
+        };
+        let get_u16 = |k: &str| -> u16 {
+            item.get(k)
+                .and_then(|v| v.as_i64())
+                .map(|n| if n > 0 && n <= 65535 { n as u16 } else { 0 })
+                .unwrap_or(0)
+        };
+
+        let id = get_str("id");
+        if id.is_empty() {
+            continue;
+        }
+        let eng_raw = get_str("engine").to_lowercase();
+        let engine = if eng_raw.contains("postgre") {
+            DbEngine::Postgresql
+        } else if eng_raw.contains("sqlite") {
+            DbEngine::Sqlite
+        } else {
+            DbEngine::Mysql
+        };
+        let env_raw = get_str("environment").to_uppercase();
+        let environment = match env_raw.as_str() {
+            "PROD" => EnvTag::Prod,
+            "STG" => EnvTag::Staging,
+            _ => EnvTag::Dev,
+        };
+        let password = secrets.get(&id).cloned().unwrap_or_default();
+
+        result.push(ConnectionProfile {
+            id,
+            name: get_str("name"),
+            engine,
+            host: get_str("host"),
+            port: get_u16("port"),
+            database: get_str("database"),
+            username: get_str("username"),
+            password,
+            save_password: get_bool("savePassword"),
+            sqlite_path: get_str("sqliteFilePath"),
+            is_read_only: get_bool("isReadOnly"),
+            environment,
+            color_tag: get_str("colorTag"),
+            use_ssh_tunnel: get_bool("useSSHTunnel"),
+            ssh_host: get_str("sshHost"),
+            ssh_port: get_u16("sshPort"),
+            ssh_user: get_str("sshUser"),
+            ssh_identity_file: get_str("sshIdentityFile"),
+        });
+    }
+
+    Ok(result)
+}
+
+#[cfg(target_os = "macos")]
+const KEYCHAIN_SERVICE: &str = "jp.kirisql.tauri.credentials";
+
+#[cfg(target_os = "macos")]
+fn quote_security_arg(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        if ch == '"' || ch == '\\' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_set_password(profile_id: &str, password: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let cmd_line = if password.contains('\n') || password.contains('\r') {
+        let hex: String = password.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        format!(
+            "add-generic-password -U -s {} -a {} -X {}\n",
+            quote_security_arg(KEYCHAIN_SERVICE),
+            quote_security_arg(profile_id),
+            hex
+        )
+    } else {
+        format!(
+            "add-generic-password -U -s {} -a {} -w {}\n",
+            quote_security_arg(KEYCHAIN_SERVICE),
+            quote_security_arg(profile_id),
+            quote_security_arg(password)
+        )
+    };
+    let Ok(mut child) = Command::new("/usr/bin/security")
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(cmd_line.as_bytes());
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_get_password(profile_id: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("/usr/bin/security")
+        .args([
+            "find-generic-password",
+            "-s",
+            KEYCHAIN_SERVICE,
+            "-a",
+            profile_id,
+            "-w",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    Some(s.trim_end_matches(&['\r', '\n'][..]).to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_delete_password(profile_id: &str) {
+    use std::process::{Command, Stdio};
+    let _ = Command::new("/usr/bin/security")
+        .args([
+            "delete-generic-password",
+            "-s",
+            KEYCHAIN_SERVICE,
+            "-a",
+            profile_id,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
+    let path = config_dir().join("profiles.json");
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(prev_text) = fs::read_to_string(&path) {
+            if let Ok(prev_list) = serde_json::from_str::<Vec<ConnectionProfile>>(&prev_text) {
+                let next_ids: HashSet<&str> = profiles.iter().map(|p| p.id.as_str()).collect();
+                for old in prev_list {
+                    if !next_ids.contains(old.id.as_str()) {
+                        keychain_delete_password(&old.id);
+                    }
+                }
+            }
+        }
+    }
+    let sanitized: Vec<ConnectionProfile> = profiles
+        .iter()
+        .cloned()
+        .map(|mut p| {
+            #[cfg(target_os = "macos")]
+            {
+                if p.save_password && !p.password.is_empty() {
+                    if keychain_set_password(&p.id, &p.password) {
+                        p.password.clear();
+                    }
+                } else {
+                    keychain_delete_password(&p.id);
+                    p.password.clear();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if !p.save_password {
+                    p.password.clear();
+                }
+            }
+            p
+        })
+        .collect();
+    let json = serde_json::to_string_pretty(&sanitized).map_err(|e| e.to_string())?;
+    fs::write(&path, json).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+pub fn load_history() -> Vec<HistoryEntry> {
+    let _guard = HISTORY_LOCK.lock().ok();
+    let path = config_dir().join("history.json");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+pub fn append_history(entry: HistoryEntry) {
+    let _guard = HISTORY_LOCK.lock().ok();
+    let path = config_dir().join("history.json");
+    let mut items: Vec<HistoryEntry> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    items.insert(0, entry);
+    if items.len() > 300 {
+        items.truncate(300);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&items) {
+        if fs::write(&path, json).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+}

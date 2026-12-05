@@ -1,0 +1,645 @@
+import React, { useState } from "react";
+import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2, X } from "lucide-react";
+import { api } from "../api";
+import {
+  resolveProfileAccent,
+  type ConnectionProfile,
+  type DbEngine,
+  type EnvTag,
+} from "../types";
+
+interface ConnectionModalProps {
+  profiles: ConnectionProfile[];
+  initialSelectedId: string | null;
+  onClose: () => void;
+  onSaveProfiles: (next: ConnectionProfile[]) => Promise<void>;
+  onConnect: (profile: ConnectionProfile) => Promise<void>;
+}
+
+const COLOR_PRESETS: { key: string; label: string; hex: string | null }[] = [
+  { key: "", label: "自動 (環境色)", hex: null },
+  { key: "blue", label: "ブルー", hex: "#2d7ff9" },
+  { key: "green", label: "グリーン", hex: "#1fa368" },
+  { key: "amber", label: "アンバー", hex: "#d98218" },
+  { key: "red", label: "レッド", hex: "#d93b42" },
+  { key: "purple", label: "パープル", hex: "#8e5af7" },
+  { key: "teal", label: "ティール", hex: "#17a398" },
+  { key: "pink", label: "ピンク", hex: "#e04f8a" },
+];
+
+const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
+  id: crypto.randomUUID(),
+  name: "新規接続",
+  engine,
+  host: "127.0.0.1",
+  port: engine === "postgresql" ? 5432 : 3306,
+  database: "",
+  username: engine === "postgresql" ? "postgres" : "root",
+  password: "",
+  savePassword: true,
+  sqlitePath: "",
+  isReadOnly: false,
+  environment: "dev",
+  colorTag: "",
+  useSshTunnel: false,
+  sshHost: "",
+  sshPort: 22,
+  sshUser: "",
+  sshIdentityFile: "~/.ssh/id_ed25519",
+});
+
+export const ConnectionModal: React.FC<ConnectionModalProps> = ({
+  profiles,
+  initialSelectedId,
+  onClose,
+  onSaveProfiles,
+  onConnect,
+}) => {
+  const [list, setList] = useState<ConnectionProfile[]>(
+    profiles.length > 0 ? profiles : [makeBlank("mysql")]
+  );
+  const [selectedId, setSelectedId] = useState<string>(
+    initialSelectedId && profiles.some((p) => p.id === initialSelectedId)
+      ? initialSelectedId
+      : (profiles[0]?.id ?? list[0].id)
+  );
+  const [sectionTab, setSectionTab] = useState<"basic" | "ssh">("basic");
+  const [busy, setBusy] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dropIdx, setDropIdx] = useState<number | null>(null);
+
+  const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
+  const active = list[activeIndex] ?? list[0];
+
+  const updateActive = (patch: Partial<ConnectionProfile>) => {
+    setList((prev) =>
+      prev.map((p) => (p.id === active.id ? { ...p, ...patch } : p))
+    );
+  };
+
+  const handleAdd = () => {
+    const p = makeBlank("mysql");
+    setList((prev) => [...prev, p]);
+    setSelectedId(p.id);
+    setTestStatus(null);
+  };
+
+  const handleDuplicate = () => {
+    const dup: ConnectionProfile = {
+      ...active,
+      id: crypto.randomUUID(),
+      name: `${active.name} (コピー)`,
+    };
+    setList((prev) => {
+      const idx = prev.findIndex((p) => p.id === active.id);
+      if (idx < 0) return [...prev, dup];
+      const next = [...prev];
+      next.splice(idx + 1, 0, dup);
+      return next;
+    });
+    setSelectedId(dup.id);
+    setTestStatus(null);
+  };
+
+  const handleDelete = () => {
+    const next = list.filter((p) => p.id !== active.id);
+    if (next.length === 0) {
+      const b = makeBlank("mysql");
+      setList([b]);
+      setSelectedId(b.id);
+    } else {
+      const nextIdx = Math.min(activeIndex, next.length - 1);
+      setList(next);
+      setSelectedId(next[nextIdx].id);
+    }
+    setTestStatus(null);
+  };
+
+  const handleMove = (delta: -1 | 1) => {
+    const target = activeIndex + delta;
+    if (target < 0 || target >= list.length) return;
+    setList((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(activeIndex, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  };
+
+  const handleDropReorder = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
+    setList((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    });
+  };
+
+  const handleBrowseSqlite = async () => {
+    const picked = await api.openFileDialog([
+      { name: "SQLite", extensions: ["sqlite", "sqlite3", "db"] },
+    ]);
+    if (typeof picked === "string") {
+      updateActive({ sqlitePath: picked });
+    }
+  };
+
+  const handleBrowseSshKey = async () => {
+    const picked = await api.openFileDialog([]);
+    if (typeof picked === "string") {
+      updateActive({ sshIdentityFile: picked });
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTestBusy(true);
+    setTestStatus({ ok: true, msg: "接続テスト中..." });
+    try {
+      const msg = await api.testConnection(active);
+      setTestStatus({ ok: true, msg });
+    } catch (e) {
+      setTestStatus({ ok: false, msg: `接続失敗: ${String(e)}` });
+    } finally {
+      setTestBusy(false);
+    }
+  };
+
+  const handleSaveOnly = async () => {
+    await onSaveProfiles(list);
+    onClose();
+  };
+
+  const handleSaveAndConnect = async () => {
+    setBusy(true);
+    try {
+      await onSaveProfiles(list);
+      await onConnect(active);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const engineLabel = (eng: DbEngine) =>
+    eng === "mysql" ? "MySQL" : eng === "postgresql" ? "PostgreSQL" : "SQLite";
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card conn-modal-swift">
+        <div className="modal-header">
+          <h3>データベース接続設定</h3>
+          <button className="icon-mini-btn" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="conn-modal-body">
+          {/* Left Profile List Card */}
+          <div className="conn-list-col">
+            <div className="conn-list-toolbar">
+              <div className="conn-list-toolbar-group">
+                <button className="mini-pill" onClick={handleAdd} title="新しい接続を追加">
+                  <Plus size={12} /> 追加
+                </button>
+                <button className="mini-pill" onClick={handleDuplicate} title="選択中の接続を複製">
+                  <Copy size={12} /> 複製
+                </button>
+                <button className="mini-pill danger" onClick={handleDelete} title="選択中の接続を削除">
+                  <Trash2 size={12} /> 削除
+                </button>
+              </div>
+              <div className="conn-list-toolbar-group">
+                <button
+                  className="mini-pill icon-only"
+                  disabled={activeIndex <= 0}
+                  onClick={() => handleMove(-1)}
+                  title="上へ移動"
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  className="mini-pill icon-only"
+                  disabled={activeIndex >= list.length - 1}
+                  onClick={() => handleMove(1)}
+                  title="下へ移動"
+                >
+                  <ArrowDown size={12} />
+                </button>
+              </div>
+            </div>
+            <div className="conn-list-items">
+              {list.map((p, idx) => {
+                const accent = resolveProfileAccent(p);
+                const endpoint =
+                  p.engine === "sqlite"
+                    ? p.sqlitePath || ":memory:"
+                    : `${p.host}:${p.port || (p.engine === "postgresql" ? 5432 : 3306)}`;
+                const isDragging = dragIdx === idx;
+                const isDropBefore =
+                  dropIdx === idx && dragIdx !== null && dragIdx > idx;
+                const isDropAfter =
+                  dropIdx === idx && dragIdx !== null && dragIdx < idx;
+                return (
+                  <div
+                    key={p.id}
+                    draggable
+                    role="button"
+                    tabIndex={0}
+                    className={`conn-list-item-card ${p.id === active.id ? "active" : ""} ${isDragging ? "dragging" : ""} ${isDropBefore ? "drop-before" : ""} ${isDropAfter ? "drop-after" : ""}`}
+                    onClick={() => {
+                      setSelectedId(p.id);
+                      setTestStatus(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedId(p.id);
+                        setTestStatus(null);
+                      }
+                    }}
+                    onDragStart={(e) => {
+                      setDragIdx(idx);
+                      setSelectedId(p.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", p.id);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dropIdx !== idx) setDropIdx(idx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIdx !== null) {
+                        handleDropReorder(dragIdx, idx);
+                      }
+                      setDragIdx(null);
+                      setDropIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIdx(null);
+                      setDropIdx(null);
+                    }}
+                  >
+                    <div className="conn-item-top">
+                      <span className="conn-drag-handle" title="ドラッグで並び替え">
+                        <GripVertical size={12} />
+                      </span>
+                      <span
+                        className="conn-color-dot"
+                        style={{ backgroundColor: accent }}
+                      />
+                      <span className={`env-badge env-${p.environment}`}>
+                        {p.environment === "prod"
+                          ? "本番"
+                          : p.environment === "staging"
+                          ? "検証"
+                          : "開発"}
+                      </span>
+                      <span className="conn-list-name">{p.name || "(無題)"}</span>
+                    </div>
+                    <div className="conn-item-sub">
+                      {engineLabel(p.engine)} · {endpoint}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Tabbed Form */}
+          <div className="conn-form-col">
+            <div className="conn-seg-bar">
+              <div className="seg-group">
+                <button
+                  className={sectionTab === "basic" ? "active" : ""}
+                  onClick={() => setSectionTab("basic")}
+                >
+                  基本接続設定
+                </button>
+                <button
+                  className={sectionTab === "ssh" ? "active" : ""}
+                  onClick={() => setSectionTab("ssh")}
+                >
+                  SSH踏み台・詳細設定
+                </button>
+              </div>
+            </div>
+
+            {sectionTab === "basic" ? (
+              <div className="conn-form-fields">
+                <div className="form-row">
+                  <label>接続表示名</label>
+                  <input
+                    value={active.name}
+                    onChange={(e) => updateActive({ name: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-row two-col">
+                  <div>
+                    <label>DB種別</label>
+                    <select
+                      value={active.engine}
+                      onChange={(e) => {
+                        const eng = e.target.value as DbEngine;
+                        updateActive({
+                          engine: eng,
+                          port:
+                            eng === "postgresql" ? 5432 : eng === "mysql" ? 3306 : 0,
+                        });
+                      }}
+                    >
+                      <option value="mysql">MySQL / MariaDB</option>
+                      <option value="postgresql">PostgreSQL</option>
+                      <option value="sqlite">SQLite</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label>環境区分</label>
+                    <select
+                      value={active.environment}
+                      onChange={(e) =>
+                        updateActive({ environment: e.target.value as EnvTag })
+                      }
+                    >
+                      <option value="dev">開発 (緑)</option>
+                      <option value="staging">検証 (橙)</option>
+                      <option value="prod">本番 (赤)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <label>識別カラー (色付け)</label>
+                  <div className="color-swatch-row">
+                    {COLOR_PRESETS.map((pr) => {
+                      const isSel = (active.colorTag || "") === pr.key;
+                      return (
+                        <button
+                          key={pr.key || "auto"}
+                          type="button"
+                          className={`color-swatch-btn ${isSel ? "selected" : ""}`}
+                          title={pr.label}
+                          onClick={() => updateActive({ colorTag: pr.key })}
+                        >
+                          <span
+                            className="swatch-dot"
+                            style={{
+                              backgroundColor:
+                                pr.hex ?? resolveProfileAccent({ ...active, colorTag: "" }),
+                            }}
+                          />
+                          <span>{pr.key === "" ? "自動" : pr.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="form-checks">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={active.isReadOnly}
+                      onChange={(e) =>
+                        updateActive({ isReadOnly: e.target.checked })
+                      }
+                    />
+                    読み取り専用保護ロックを有効にする（本番DB誤更新・削除防止）
+                  </label>
+                </div>
+
+                {active.engine === "sqlite" ? (
+                  <div className="form-row">
+                    <label>SQLiteファイル (空欄でインメモリ)</label>
+                    <div className="inline-input-btn">
+                      <input
+                        value={active.sqlitePath}
+                        onChange={(e) =>
+                          updateActive({ sqlitePath: e.target.value })
+                        }
+                        placeholder="/path/to/database.sqlite"
+                      />
+                      <button className="mini-pill" onClick={handleBrowseSqlite}>
+                        参照...
+                      </button>
+                      <button
+                        className="mini-pill"
+                        onClick={() => updateActive({ sqlitePath: "" })}
+                      >
+                        :memory:
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="form-row two-col">
+                      <div style={{ flex: 3 }}>
+                        <label>ホスト / IP</label>
+                        <input
+                          value={active.host}
+                          onChange={(e) => updateActive({ host: e.target.value })}
+                        />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label>ポート</label>
+                        <input
+                          type="number"
+                          value={active.port}
+                          onChange={(e) =>
+                            updateActive({ port: Number(e.target.value) || 0 })
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-row">
+                      <label>DB名 / スキーマ (空欄で全スキーマ一覧取得)</label>
+                      <input
+                        value={active.database}
+                        onChange={(e) => updateActive({ database: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="form-row two-col">
+                      <div>
+                        <label>ユーザー名</label>
+                        <input
+                          value={active.username}
+                          onChange={(e) =>
+                            updateActive({ username: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label>パスワード</label>
+                        <input
+                          type="password"
+                          value={active.password}
+                          onChange={(e) =>
+                            updateActive({ password: e.target.value })
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-checks">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={active.savePassword}
+                          onChange={(e) =>
+                            updateActive({ savePassword: e.target.checked })
+                          }
+                        />
+                        パスワードを保存する（未チェック時は接続時にパスワード入力ダイアログを表示）
+                      </label>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="conn-form-fields">
+                <div className="form-checks">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={active.useSshTunnel}
+                      onChange={(e) =>
+                        updateActive({ useSshTunnel: e.target.checked })
+                      }
+                    />
+                    SSH踏み台サーバー経由でローカルポートフォワード接続する
+                  </label>
+                </div>
+
+                {active.useSshTunnel && (
+                  <>
+                    <div className="ssh-route-summary">
+                      接続経路: ローカル -&gt; SSH踏み台 ({active.sshUser || "user"}@
+                      {active.sshHost || "bastion"}:{active.sshPort || 22}) -&gt; DB (
+                      {active.host || "127.0.0.1"}:{active.port || 3306})
+                    </div>
+                    <div className="form-row two-col">
+                      <div style={{ flex: 3 }}>
+                        <label>SSH踏み台ホスト</label>
+                        <input
+                          value={active.sshHost}
+                          onChange={(e) =>
+                            updateActive({ sshHost: e.target.value })
+                          }
+                          placeholder="bastion.example.com"
+                        />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label>SSHポート</label>
+                        <input
+                          type="number"
+                          value={active.sshPort || 22}
+                          onChange={(e) =>
+                            updateActive({
+                              sshPort: Number(e.target.value) || 22,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div className="form-row">
+                      <label>SSHユーザー名</label>
+                      <input
+                        value={active.sshUser}
+                        onChange={(e) => updateActive({ sshUser: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-row">
+                      <label>SSH秘密鍵</label>
+                      <div className="inline-input-btn">
+                        <input
+                          value={active.sshIdentityFile}
+                          onChange={(e) =>
+                            updateActive({ sshIdentityFile: e.target.value })
+                          }
+                          placeholder="~/.ssh/id_ed25519"
+                        />
+                        <button className="mini-pill" onClick={handleBrowseSshKey}>
+                          参照...
+                        </button>
+                      </div>
+                    </div>
+                    <div className="form-row two-col">
+                      <div style={{ flex: 3 }}>
+                        <label>踏み台先DBホスト (基本設定と同期)</label>
+                        <input
+                          value={active.host}
+                          onChange={(e) => updateActive({ host: e.target.value })}
+                        />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label>DBポート</label>
+                        <input
+                          type="number"
+                          value={active.port}
+                          onChange={(e) =>
+                            updateActive({ port: Number(e.target.value) || 0 })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="modal-footer space-between">
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+            <button
+              className="btn-secondary"
+              style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+              disabled={testBusy}
+              onClick={handleTestConnection}
+            >
+              {testBusy ? "テスト中..." : "接続テスト"}
+            </button>
+            {testStatus && (
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: testStatus.ok ? "var(--logic-green)" : "var(--danger)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  minWidth: 0,
+                }}
+                title={testStatus.msg}
+              >
+                {testStatus.msg}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
+            <button className="btn-secondary" style={{ whiteSpace: "nowrap" }} onClick={onClose}>
+              キャンセル
+            </button>
+            <button className="btn-secondary" style={{ whiteSpace: "nowrap" }} onClick={handleSaveOnly}>
+              保存
+            </button>
+            <button
+              className="btn-primary"
+              style={{ whiteSpace: "nowrap" }}
+              disabled={busy}
+              onClick={handleSaveAndConnect}
+            >
+              {busy ? "接続中..." : "保存して接続"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

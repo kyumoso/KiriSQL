@@ -1,0 +1,476 @@
+mod db;
+mod export;
+mod models;
+mod sql_utils;
+mod ssh;
+mod storage;
+
+use db::AppState;
+use models::{
+    BatchExecutionResponse, ConnectionProfile, FileBatchExecutionResponse, HistoryEntry,
+    SchemaSnapshot, SqlFileEntry, XlsxSheetInput,
+};
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, State};
+
+#[tauri::command]
+fn load_profiles() -> Vec<ConnectionProfile> {
+    storage::load_profiles()
+}
+
+#[tauri::command]
+fn import_legacy_profiles() -> Result<Vec<ConnectionProfile>, String> {
+    storage::force_import_legacy_profiles()
+}
+
+#[tauri::command]
+fn save_profiles(profiles: Vec<ConnectionProfile>) -> Result<(), String> {
+    storage::save_profiles(&profiles)
+}
+
+#[tauri::command]
+fn load_history() -> Vec<HistoryEntry> {
+    storage::load_history()
+}
+
+#[tauri::command]
+async fn connect_database(
+    state: State<'_, AppState>,
+    profile: ConnectionProfile,
+) -> Result<SchemaSnapshot, String> {
+    db::connect_profile(&state, profile).await
+}
+
+#[tauri::command]
+async fn test_connection(profile: ConnectionProfile) -> Result<String, String> {
+    db::test_connection(profile).await
+}
+
+#[tauri::command]
+async fn cancel_sql_batch(state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
+    db::cancel_sql_batch(&state, &tab_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn disconnect_database(state: State<'_, AppState>, profile_id: String) -> Result<(), String> {
+    db::disconnect_profile(&state, &profile_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_tab_connection(
+    state: State<'_, AppState>,
+    profile_id: String,
+    tab_id: String,
+) -> Result<(), String> {
+    db::close_tab_connection(&state, &profile_id, &tab_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn refresh_schema(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<SchemaSnapshot, String> {
+    db::refresh_schema(&state, &profile_id).await
+}
+
+#[tauri::command]
+async fn switch_schema(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema_name: String,
+) -> Result<String, String> {
+    db::switch_schema(&state, &profile_id, &schema_name).await
+}
+
+#[tauri::command]
+async fn set_read_only(
+    state: State<'_, AppState>,
+    profile_id: String,
+    is_read_only: bool,
+) -> Result<bool, String> {
+    db::set_session_read_only(&state, &profile_id, is_read_only).await
+}
+
+#[tauri::command]
+async fn fetch_table_ddl(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+    table_name: String,
+) -> Result<String, String> {
+    db::fetch_table_ddl(&state, &profile_id, &schema, &table_name).await
+}
+
+#[tauri::command]
+async fn execute_sql_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    tab_id: String,
+    full_text: String,
+    selected_start: Option<usize>,
+    selected_end: Option<usize>,
+    mode: String,
+    stop_on_error: bool,
+    rollback_on_error: Option<bool>,
+) -> Result<BatchExecutionResponse, String> {
+    db::execute_sql_batch(
+        &app,
+        &state,
+        &profile_id,
+        &tab_id,
+        &full_text,
+        selected_start,
+        selected_end,
+        &mode,
+        stop_on_error,
+        rollback_on_error.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+fn list_sql_files_in_dir(dir_path: String) -> Result<Vec<SqlFileEntry>, String> {
+    let read_dir = fs::read_dir(&dir_path)
+        .map_err(|e| format!("フォルダを読み込めませんでした: {e}"))?;
+    let mut out = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext_ok = path
+            .extension()
+            .map(|e| e.to_string_lossy().eq_ignore_ascii_case("sql"))
+            .unwrap_or(false);
+        if !ext_ok {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        out.push(SqlFileEntry {
+            path: path.to_string_lossy().to_string(),
+            name,
+            size_bytes,
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+#[tauri::command]
+fn stat_sql_files(paths: Vec<String>) -> Result<Vec<SqlFileEntry>, String> {
+    let mut out = Vec::new();
+    for p in paths {
+        let path = Path::new(&p);
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| p.clone());
+        let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        out.push(SqlFileEntry {
+            path: p,
+            name,
+            size_bytes,
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+#[tauri::command]
+async fn execute_sql_files_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    tab_id: String,
+    file_paths: Vec<String>,
+    stop_on_error: bool,
+    rollback_on_error: Option<bool>,
+    job_id: String,
+) -> Result<FileBatchExecutionResponse, String> {
+    db::execute_sql_files_batch(
+        &app,
+        &state,
+        &profile_id,
+        &tab_id,
+        file_paths,
+        stop_on_error,
+        rollback_on_error.unwrap_or(false),
+        job_id,
+    )
+    .await
+}
+
+#[tauri::command]
+fn cancel_file_batch(state: State<'_, AppState>) {
+    state.file_batch_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn execute_dml_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    statements: Vec<String>,
+    job_id: Option<String>,
+) -> Result<usize, String> {
+    db::execute_dml_batch(&app, &state, &profile_id, statements, job_id).await
+}
+
+#[tauri::command]
+async fn execute_explain(
+    state: State<'_, AppState>,
+    profile_id: String,
+    sql: String,
+) -> Result<models::QueryResult, String> {
+    db::execute_explain(&state, &profile_id, &sql).await
+}
+
+#[tauri::command]
+async fn generate_sql_dump(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    tables: Vec<(String, String)>,
+    include_structure: bool,
+    include_data: bool,
+    include_drop: bool,
+    disable_fk: bool,
+    wrap_transaction: bool,
+    bulk_insert: bool,
+    output_path: String,
+) -> Result<String, String> {
+    db::generate_sql_dump(
+        &app,
+        &state,
+        &profile_id,
+        tables,
+        include_structure,
+        include_data,
+        include_drop,
+        disable_fk,
+        wrap_transaction,
+        bulk_insert,
+        output_path,
+    )
+    .await
+}
+
+#[tauri::command]
+fn export_xlsx(
+    path: String,
+    sheets: Vec<XlsxSheetInput>,
+    include_logical_headers: bool,
+) -> Result<(), String> {
+    export::export_xlsx(&path, &sheets, include_logical_headers)
+}
+
+#[tauri::command]
+fn export_schema_doc_xlsx(
+    path: String,
+    db_name: String,
+    tables: Vec<models::TableMeta>,
+) -> Result<(), String> {
+    export::export_schema_doc_xlsx(&path, &db_name, &tables)
+}
+
+#[tauri::command]
+fn export_er_xlsx(
+    path: String,
+    db_name: String,
+    tables: Vec<models::TableMeta>,
+) -> Result<(), String> {
+    export::export_er_xlsx(&path, &db_name, &tables)
+}
+
+#[tauri::command]
+fn export_delimited(
+    path: String,
+    columns: Vec<String>,
+    rows: Vec<Vec<Option<String>>>,
+    is_tsv: bool,
+) -> Result<(), String> {
+    export::export_delimited(&path, &columns, &rows, is_tsv)
+}
+
+#[tauri::command]
+fn get_file_size(path: String) -> Result<u64, String> {
+    fs::metadata(&path)
+        .map(|m| m.len())
+        .map_err(|e| format!("ファイル情報取得失敗: {e}"))
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("ファイル読込失敗: {e}"))?;
+    let slice = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        &bytes[..]
+    };
+    Ok(String::from_utf8_lossy(slice).to_string())
+}
+
+#[tauri::command]
+fn write_text_file(path: String, content: String) -> Result<(), String> {
+    fs::write(&path, content).map_err(|e| format!("ファイル保存失敗: {e}"))
+}
+
+fn open_help_window(app: &AppHandle) -> Result<(), String> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(win) = app.get_webview_window("help") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "help", WebviewUrl::App("help.html".into()))
+        .title("KiriSQL 操作ガイド")
+        .inner_size(1080.0, 760.0)
+        .min_inner_size(720.0, 520.0)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|e| format!("ヘルプウィンドウを開けませんでした: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_help_html(app: AppHandle) -> Result<(), String> {
+    open_help_window(&app)
+}
+
+fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let app_menu = SubmenuBuilder::new(app, "KiriSQL")
+        .item(&PredefinedMenuItem::about(app, Some("KiriSQL について"), None)?)
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, Some("KiriSQL を隠す"))?)
+        .item(&PredefinedMenuItem::hide_others(app, Some("ほかを隠す"))?)
+        .item(&PredefinedMenuItem::show_all(app, Some("すべてを表示"))?)
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, Some("KiriSQL を終了"))?)
+        .build()?;
+
+    let file_menu = SubmenuBuilder::new(app, "ファイル")
+        .item(&MenuItemBuilder::with_id("new_sql", "新規SQLシート").accelerator("CmdOrCtrl+T").build(app)?)
+        .item(&MenuItemBuilder::with_id("open_sql", "SQLファイルを開く...").accelerator("CmdOrCtrl+O").build(app)?)
+        .item(&MenuItemBuilder::with_id("batch_run_files", "フォルダ / 大容量SQLを一括実行...").accelerator("CmdOrCtrl+Shift+O").build(app)?)
+        .item(&MenuItemBuilder::with_id("save_sql", "SQLを保存...").accelerator("CmdOrCtrl+S").build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("open_conn", "データベース接続設定...").accelerator("CmdOrCtrl+K").build(app)?)
+        .separator()
+        .item(&PredefinedMenuItem::close_window(app, Some("ウィンドウを閉じる"))?)
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "編集")
+        .item(&PredefinedMenuItem::undo(app, Some("元に戻す"))?)
+        .item(&PredefinedMenuItem::redo(app, Some("やり直す"))?)
+        .separator()
+        .item(&PredefinedMenuItem::cut(app, Some("切り取り"))?)
+        .item(&PredefinedMenuItem::copy(app, Some("コピー"))?)
+        .item(&PredefinedMenuItem::paste(app, Some("ペースト"))?)
+        .item(&PredefinedMenuItem::select_all(app, Some("すべてを選択"))?)
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(app, "表示")
+        .item(&MenuItemBuilder::with_id("search_tables", "全スキーマからテーブルを検索...").accelerator("CmdOrCtrl+P").build(app)?)
+        .item(&MenuItemBuilder::with_id("toggle_tree", "データベースツリーの表示切替").accelerator("F12").build(app)?)
+        .item(&MenuItemBuilder::with_id("open_er", "ER図タブを開く").accelerator("CmdOrCtrl+G").build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("theme_system", "外観: OS設定に合わせる").build(app)?)
+        .item(&MenuItemBuilder::with_id("theme_light", "外観: ライトモード").build(app)?)
+        .item(&MenuItemBuilder::with_id("theme_dark", "外観: ダークモード").build(app)?)
+        .separator()
+        .item(&PredefinedMenuItem::fullscreen(app, Some("フルスクリーン切替"))?)
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "ウィンドウ")
+        .item(&PredefinedMenuItem::minimize(app, Some("しまう"))?)
+        .item(&PredefinedMenuItem::maximize(app, Some("拡大/縮小"))?)
+        .build()?;
+
+    let help_menu = SubmenuBuilder::new(app, "ヘルプ")
+        .item(&MenuItemBuilder::with_id("help_guide", "KiriSQL 操作ガイド...").accelerator("F1").build(app)?)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&file_menu)
+        .item(&edit_menu)
+        .item(&view_menu)
+        .item(&window_menu)
+        .item(&help_menu)
+        .build()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    use tauri::Emitter;
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::new())
+        .setup(|app| {
+            let menu = build_japanese_menu(app.handle())?;
+            app.set_menu(menu)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id == "help_guide" {
+                let _ = open_help_window(app);
+            } else {
+                let _ = app.emit("app-menu", id);
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_profiles,
+            import_legacy_profiles,
+            save_profiles,
+            load_history,
+            connect_database,
+            test_connection,
+            cancel_sql_batch,
+            disconnect_database,
+            close_tab_connection,
+            refresh_schema,
+            switch_schema,
+            set_read_only,
+            fetch_table_ddl,
+            execute_sql_batch,
+            list_sql_files_in_dir,
+            stat_sql_files,
+            execute_sql_files_batch,
+            cancel_file_batch,
+            execute_dml_batch,
+            execute_explain,
+            generate_sql_dump,
+            export_xlsx,
+            export_schema_doc_xlsx,
+            export_er_xlsx,
+            export_delimited,
+            get_file_size,
+            read_text_file,
+            write_text_file,
+            open_help_html,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building KiriSQL Tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                let state = app_handle.state::<AppState>();
+                tauri::async_runtime::block_on(db::disconnect_all(&state));
+            }
+        });
+}

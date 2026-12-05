@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KiriSQL 操作ガイド (ヘルプ)</title>
+<style>
+:root {
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --surface-alt: #eef2f7;
+  --sidebar-bg: rgba(242, 245, 250, 0.94);
+  --border: rgba(20, 30, 48, 0.12);
+  --text: #18202c;
+  --text-sub: #536074;
+  --accent: #1d6ce0;
+  --accent-soft: rgba(29, 108, 224, 0.12);
+  --green: #168a52;
+  --green-soft: rgba(22, 138, 82, 0.12);
+  --amber: #c77710;
+  --amber-soft: rgba(199, 119, 16, 0.14);
+  --danger: #cf343c;
+  --danger-soft: rgba(207, 52, 60, 0.12);
+  --kbd-bg: #edf1f6;
+  --kbd-border: #ccd4e0;
+  --shadow: 0 10px 28px rgba(15, 23, 38, 0.09);
+  --mock-chrome: #e7ebf2;
+  --mock-chrome-2: #f2f5f9;
+  --mock-editor: #ffffff;
+  --mock-gutter: #f2f4f8;
+  --mock-text: #1b2432;
+  --mock-muted: #667387;
+}
+[data-theme="dark"] {
+  --bg: #13161d;
+  --surface: #1b1f29;
+  --surface-alt: #232836;
+  --sidebar-bg: rgba(24, 28, 37, 0.95);
+  --border: rgba(255, 255, 255, 0.10);
+  --text: #e9eef6;
+  --text-sub: #98a4b8;
+  --accent: #3b88f5;
+  --accent-soft: rgba(59, 136, 245, 0.20);
+  --green: #4ed48e;
+  --green-soft: rgba(78, 212, 142, 0.16);
+  --amber: #f2a93b;
+  --amber-soft: rgba(242, 169, 59, 0.18);
+  --danger: #f06a6a;
+  --danger-soft: rgba(240, 106, 106, 0.18);
+  --kbd-bg: #262c3a;
+  --kbd-border: #3a4357;
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  --mock-chrome: #202430;
+  --mock-chrome-2: #272c3a;
+  --mock-editor: #161922;
+  --mock-gutter: #1b1f2a;
+  --mock-text: #e7ecf4;
+  --mock-muted: #8c98ad;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+  display: flex;
+  min-height: 100vh;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 264px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+  padding: 20px 14px 28px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.brand-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #1d6ce0, #169870);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(29, 108, 224, 0.28);
+}
+.brand-title { font-size: 15px; font-weight: 750; letter-spacing: 0.01em; }
+.brand-sub { font-size: 11px; color: var(--text-sub); }
+.search-box {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  margin-bottom: 12px;
+  outline: none;
+}
+.search-box:focus { border-color: var(--accent); }
+.nav-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  letter-spacing: 0.06em;
+  padding: 8px 10px 4px;
+  text-transform: uppercase;
+}
+.nav-link {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+.nav-link:hover { background: var(--accent-soft); color: var(--accent); }
+.nav-link.active { background: var(--accent); color: #fff; font-weight: 600; }
+.theme-btn {
+  margin-top: 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Main Content */
+.main {
+  flex: 1;
+  max-width: 1000px;
+  padding: 28px 36px 72px;
+}
+.hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 26px;
+  margin-bottom: 26px;
+  box-shadow: var(--shadow);
+}
+.hero h1 { margin: 0 0 6px; font-size: 24px; font-weight: 750; }
+.hero p { margin: 0; color: var(--text-sub); font-size: 14px; }
+.pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag.green { background: var(--green-soft); color: var(--green); }
+.tag.amber { background: var(--amber-soft); color: var(--amber); }
+
+section.guide-sec {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 26px;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow);
+}
+section.guide-sec h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.sec-num {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sec-lead { margin: 0 0 16px; font-size: 13.5px; color: var(--text-sub); }
+
+/* Mock Capture Frame */
+.capture-wrap {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: var(--mock-editor);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  margin: 14px 0 16px;
+  font-size: 11.5px;
+  color: var(--mock-text);
+}
+.mac-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  background: var(--mock-chrome);
+  border-bottom: 1px solid var(--border);
+}
+.dots { display: flex; gap: 6px; margin-right: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; }
+.dot.r { background: #ff5f57; }
+.dot.y { background: #febc2e; }
+.dot.g { background: #28c840; }
+.mock-tab {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--mock-muted);
+}
+.mock-tab.active {
+  background: var(--mock-editor);
+  color: var(--mock-text);
+  font-weight: 600;
+  border-top: 2px solid var(--accent);
+}
+.mock-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--mock-chrome-2);
+  border-bottom: 1px solid var(--border);
+}
+.tbtn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 10.5px;
+  color: var(--mock-text);
+}
+.tbtn.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.tbtn.ok { background: #168a52; color: #fff; border-color: #168a52; font-weight: 600; }
+.tbtn.ro { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); font-weight: 600; }
+
+.mock-split {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  min-height: 185px;
+}
+.mock-tree {
+  background: var(--mock-gutter);
+  border-right: 1px solid var(--border);
+  padding: 8px;
+  font-size: 11px;
+}
+.tree-row { padding: 3px 6px; border-radius: 4px; display: flex; align-items: center; gap: 6px; }
+.tree-row.conn { background: var(--green-soft); border-left: 3px solid var(--green); font-weight: 600; }
+.tree-indent { padding-left: 16px; }
+.tree-logic { color: var(--green); font-size: 10.5px; }
+.env-pill {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff;
+}
+.env-dev { background: #22965c; }
+.env-stg { background: #c98018; }
+.env-prd { background: #cf343c; }
+
+.mock-code {
+  padding: 10px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+}
+.kw { color: var(--accent); font-weight: 700; }
+.str { color: var(--green); }
+.cm { color: var(--mock-muted); }
+.param { color: var(--amber); font-weight: 700; }
+
+.mock-status {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--mock-chrome);
+  border-top: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--mock-muted);
+}
+
+.progress-mock {
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border-top: 1px solid var(--border);
+}
+.progress-bar-bg {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(128, 140, 160, 0.28);
+  overflow: hidden;
+  margin: 6px 0;
+}
+.progress-bar-fill {
+  width: 68%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0a84ff, #38b6ff);
+}
+
+/* Callout Badge */
+.pin {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-family: -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  margin: 0 3px;
+  vertical-align: middle;
+}
+.pin.green { background: var(--green); }
+
+/* Legend Grid */
+.legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.legend-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+  font-size: 12.5px;
+}
+.legend-item strong { display: block; margin-bottom: 4px; font-size: 13px; }
+
+/* Grid Mock */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.data-table th, .data-table td {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: left;
+}
+.data-table th { background: var(--green-soft); font-weight: 700; }
+.data-table .pk { background: var(--danger-soft); }
+.data-table .edited { background: var(--amber-soft); font-weight: 600; }
+
+/* Shortcuts Table */
+table.kbd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 8px;
+}
+table.kbd-table th, table.kbd-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+  text-align: left;
+}
+table.kbd-table th {
+  font-size: 12px;
+  color: var(--text-sub);
+  background: var(--surface-alt);
+}
+kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  background: var(--kbd-bg);
+  border: 1px solid var(--kbd-border);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--kbd-border);
+}
+.tip-box {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--green);
+  background: var(--green-soft);
+  border-radius: 0 8px 8px 0;
+  font-size: 12.5px;
+}
+.warn-box {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--danger);
+  background: var(--danger-soft);
+  border-radius: 0 8px 8px 0;
+  font-size: 12.5px;
+}
+.hidden-sec { display: none !important; }
+@media (max-width: 820px) {
+  body { flex-direction: column; }
+  .sidebar { width: 100%; height: auto; position: static; }
+  .main { padding: 18px; }
+  .mock-split { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-icon" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+        <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+        <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path>
+      </svg>
+    </div>
+    <div>
+      <div class="brand-title">KiriSQL</div>
+      <div class="brand-sub">操作ガイド (オフラインHTML)</div>
+    </div>
+  </div>
+
+  <input id="helpSearch" class="search-box" type="search" placeholder="キーワード検索 (例: SSH, 補完, EXPLAIN, CSV)" aria-label="ヘルプ検索">
+
+  <div class="nav-label">目次</div>
+  <a class="nav-link active" href="#overview">1. メイン画面の見方</a>
+  <a class="nav-link" href="#connection">2. DB接続・SSH・保護ロック</a>
+  <a class="nav-link" href="#editor">3. SQLエディタ・補完・実行計画</a>
+  <a class="nav-link" href="#grid">4. 結果グリッド・テーブル編集</a>
+  <a class="nav-link" href="#bulk">5. 一括インポート・ダンプ・ER図</a>
+  <a class="nav-link" href="#shortcuts">6. ショートカット早見表</a>
+
+  <button id="themeToggle" class="theme-btn" type="button">ダーク / ライト表示を切替</button>
+</aside>
+
+<main class="main">
+  <div class="hero">
+    <h1>KiriSQL 操作ガイド</h1>
+    <p>A5:SQL Mk-2 の操作感を macOS ネイティブ品質で再現したマルチデータベース SQL クライアントの取扱説明書です。</p>
+    <div class="pill-row">
+      <span class="tag">MySQL / MariaDB / PostgreSQL / SQLite</span>
+      <span class="tag green">SSH 踏み台・自動権限補正</span>
+      <span class="tag amber">本番保護ロック &amp; 安全ガード</span>
+      <span class="tag">ER図・定義書・一括インポート</span>
+    </div>
+  </div>
+
+  <!-- 1. Main Window -->
+  <section id="overview" class="guide-sec" data-keywords="メイン画面 DBツリー データベースツリー プロパティペイン インスペクタ タブ ステータスバー SQL区切り F12 論理名">
+    <h2><span class="sec-num">1</span> メイン画面の見方</h2>
+    <p class="sec-lead">左側にデータベースツリーとオブジェクトプロパティ、右側に SQL エディタと結果グリッドを配置した 2 ペイン構成です。</p>
+
+    <div class="capture-wrap">
+      <div class="mac-bar">
+        <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+        <span class="mock-tab active">Query-1</span>
+        <span class="mock-tab">m_user</span>
+        <span class="mock-tab">ER図</span>
+        <span class="pin">1</span>
+      </div>
+      <div class="mock-toolbar">
+        <span class="tbtn">新規SQL</span>
+        <span class="tbtn">DB接続</span>
+        <span class="tbtn ro">保護ロック</span>
+        <span class="tbtn">ダミー投入</span>
+        <span class="tbtn">データ比較</span>
+        <span class="tbtn">移行DDL</span>
+        <span class="tbtn">定義書出力</span>
+        <span class="tbtn on">メニュー</span>
+        <span class="pin">2</span>
+      </div>
+      <div class="mock-split">
+        <div class="mock-tree">
+          <div class="tree-row conn"><span class="env-pill env-stg">検証</span> ファクタリング検証 <span class="pin">3</span></div>
+          <div class="tree-row tree-indent">お気に入り (2)</div>
+          <div class="tree-row tree-indent">最近開いたテーブル (4)</div>
+          <div class="tree-row tree-indent">ER図 / 管理オブジェクト</div>
+          <div class="tree-row tree-indent">a_bank <span class="tree-logic">銀行マスタ</span></div>
+          <div class="tree-row tree-indent">m_co <span class="tree-logic">企業マスタ</span></div>
+        </div>
+        <div class="mock-code"><span class="kw">SELECT</span>
+    u.id,
+    u.email
+<span class="kw">FROM</span> m_user u
+<span class="kw">WHERE</span> u.status = <span class="param">:status</span>
+<span class="kw">LIMIT</span> 200;</div>
+      </div>
+      <div class="mock-status">
+        <span>[ファクタリング検証] SQL実行完了 (1 文, 18.4 ms)</span>
+        <span>(5, 24) | SQL区切り : ";" <span class="pin">4</span></span>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong><span class="pin">1</span> ドキュメントタブ</strong>SQL シート・テーブルエディタ・ER図をタブで並列管理できます。タブ上部のカラーラインで接続先の環境区分を判別できます。</div>
+      <div class="legend-item"><strong><span class="pin">2</span> グローバルツールバー &amp; メニュー</strong>接続設定、保護ロック、ダミー投入、データ比較、移行DDL、定義書出力、外観切替（ライト / ダーク）へ素早くアクセスできます。</div>
+      <div class="legend-item"><strong><span class="pin">3</span> DBツリー &amp; 左下プロパティペイン</strong>接続中DBは緑のアクセントラインとバッジで識別。<kbd>F12</kbd> でツリー表示を切替可能。テーブル選択でカラム・DDL・論理名を左下ペインに即表示します。</div>
+      <div class="legend-item"><strong><span class="pin">4</span> ステータスバー &amp; SQL区切り切替</strong>右下の <code>SQL区切り : ";"</code> をクリックすると、<code>;</code>（標準）、<code>/</code>（PL/SQL）、<code>GO</code>（SQL Server）を切り替えられます。</div>
+    </div>
+  </section>
+
+  <!-- 2. Connection & SSH -->
+  <section id="connection" class="guide-sec" data-keywords="DB接続 接続設定 MySQL PostgreSQL SQLite SSH 踏み台 トンネル 秘密鍵 パーミッション 0600 TLS SSL HandshakeFailure 保護ロック 環境区分 識別カラー">
+    <h2><span class="sec-num">2</span> DB接続・SSH踏み台・保護ロック</h2>
+    <p class="sec-lead">複数の接続プロファイルを環境区分（開発・検証・本番）と識別カラーで整理し、SSH 踏み台経由でもワンクリック接続できます。</p>
+
+    <div class="legend">
+      <div class="legend-item"><strong>SSH 踏み台 &amp; 秘密鍵パーミッション自動補正</strong>接続設定の「SSH踏み台・詳細設定」タブからポートフォワードを設定可能。秘密鍵の権限が <code>0664</code> 等で広すぎる場合は自動で <code>0600</code> へ補正（または安全な一時コピーを使用）して接続します。</div>
+      <div class="legend-item"><strong>ローカル MySQL / PG の TLS 自動フォールバック</strong>Docker やローカル環境の MySQL 5.7 等で TLS ハンドシェイクに失敗した場合、自動的に非 TLS モードで再接続するため設定変更なしで繋がります。</div>
+      <div class="legend-item"><strong>読み取り専用保護ロック</strong>ON にすると DB セッションを <code>READ ONLY</code> に切り替え、誤った <code>UPDATE</code> / <code>DELETE</code> / <code>DROP</code> の実行をブロックします。</div>
+      <div class="legend-item"><strong>本番環境・WHERE なし安全ガード</strong>本番環境での更新系 SQL や、<code>WHERE</code> 句のない <code>UPDATE</code> / <code>DELETE</code>、<code>DROP</code> / <code>TRUNCATE</code> を検知すると、実行前に確認ダイアログを表示します。</div>
+    </div>
+
+    <div class="warn-box">
+      <strong>本番DBの安全運用:</strong> 本番プロファイルには「環境区分: 本番 (赤)」と「読み取り専用保護ロック」を設定しておくことを推奨します。必要に応じてツールバーの「保護ロック」ボタンからセッション単位で解除できます。
+    </div>
+  </section>
+
+  <!-- 3. SQL Editor, Autocomplete, Bind & EXPLAIN -->
+  <section id="editor" class="guide-sec" data-keywords="SQLエディタ 補完 オートコンプリート Ctrl+Space Tab JOIN ON 論理名 バインド変数 EXPLAIN 実行計画 SQL整形 比較実行 履歴">
+    <h2><span class="sec-num">3</span> SQLエディタ・高度な補完・実行計画</h2>
+    <p class="sec-lead">テーブル・カラム物理名だけでなく日本語の論理名や外部キー関係を理解するインテリジェント補完と、実務向けの分析機能を搭載しています。</p>
+
+    <div class="legend">
+      <div class="legend-item"><strong>コンテキスト補完 (<kbd>Ctrl</kbd>+<kbd>Space</kbd>)</strong><code>SELECT * </code> 後の <code>FROM</code> 提案、<code>FROM / JOIN</code> 後のテーブル候補、<code>エイリアス.</code> のカラム候補と「全カラム展開」、外部キーに基づく <code>JOIN ... ON</code> 自動提案に対応しています。</div>
+      <div class="legend-item"><strong>補完候補の操作 (<kbd>Tab</kbd> / <kbd>⇧Tab</kbd> / <kbd>Enter</kbd>)</strong><kbd>Tab</kbd> で次の候補へ移動（候補が1件のみなら即確定）、<kbd>⇧Tab</kbd> で前の候補へ移動、<kbd>Enter</kbd> で確定します。日本語論理名やスネークケース頭文字での絞り込みにも対応します。</div>
+      <div class="legend-item"><strong>バインド変数 (<code class="param">:param</code> / <code class="param">@param</code>)</strong>SQL 内にバインド変数が含まれる場合、実行時に入力モーダルが自動で開き、文字列・数値/生SQL・NULL を指定して実行できます（直前の入力値を記憶）。</div>
+      <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>ツールバーの <code>?</code> アイコンから実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
+      <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
+      <div class="legend-item"><strong>SQLの比較実行 (処理前 / 処理後)</strong>同一 SQL の実行結果をスナップショット比較し、更新処理前後の差分をセル単位でハイライト確認できます。</div>
+    </div>
+  </section>
+
+  <!-- 4. Result Grid & Table Editor -->
+  <section id="grid" class="guide-sec" data-keywords="結果グリッド テーブルエディタ 直接編集 行追加 行削除 コミット ソート 全選択 行選択 範囲集計 セル拡大 JSON整形 WHERE補完 マーカーフィルタ コピー IN句 Markdown Excel">
+    <h2><span class="sec-num">4</span> 結果グリッド &amp; テーブルエディタ</h2>
+    <p class="sec-lead">検索結果やテーブルデータを Excel 感覚で選択・集計・直接編集でき、変更はトランザクションで一括コミットできます。</p>
+
+    <div class="capture-wrap">
+      <div class="mock-toolbar">
+        <span class="tbtn on">WHERE</span>
+        <span class="tbtn" style="flex:1;text-align:left;font-family:monospace;">bank_code = '0001' AND del_flg = 0</span>
+        <span class="tbtn">上限: 200件</span>
+        <span class="tbtn ok">✓ コミット</span>
+        <span class="tbtn">✕ 破棄</span>
+        <span class="pin">1</span>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr><th>No</th><th>bank_code (銀行コード)</th><th>branch_code (支店コード)</th><th>branch_name (支店名)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td class="pk">0001</td><td class="pk">001</td><td>東京営業部</td></tr>
+          <tr><td>2</td><td class="pk">0001</td><td class="pk">004</td><td class="edited">丸の内中央 (編集中)</td></tr>
+          <tr><td>3</td><td class="pk">0001</td><td class="pk">005</td><td>丸之内</td></tr>
+        </tbody>
+      </table>
+      <div class="mock-status">
+        <span>200 / 200 行 · 12 列 | 選択: 3セル · 合計: 10 · 平均: 3.33</span>
+        <span>論理名表示 ON <span class="pin green">2</span></span>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、<code>✓</code> で一括コミット、<code>✕</code> で全破棄します。</div>
+      <div class="legend-item"><strong><span class="pin green">2</span> ソート・選択・範囲集計</strong>カラムヘッダ押下で昇順→降順→解除ソート。左上 <code>No</code> クリックまたは <kbd>⌘A</kbd> で全選択、行番号ドラッグで行選択、<code>Shift+ヘッダクリック</code> で列選択。ドラッグ選択時は合計・平均・最小・最大を自動集計します。</div>
+      <div class="legend-item"><strong>セル拡大エディタ &amp; 右クリックコピー</strong>長文・JSON セルは拡大ポップアップで整形・編集・NULL設定が可能。右クリックから「値のみコピー」「<code>IN ('a', 'b')</code> 形式」「Markdown テーブル」「TSV / CSV / Excel (.xlsx)」で出力できます。</div>
+      <div class="legend-item"><strong>テーブルエディタ WHERE 補完 &amp; 定義タブ</strong>DBツリーでテーブルをダブルクリックすると専用タブが開き、WHERE句のカラム補完、上限切替（200〜全件）、マーカーフィルタ、カラム・外部キー・インデックス・トリガー・DDL 確認が行えます。</div>
+    </div>
+  </section>
+
+  <!-- 5. Bulk Import, Dump, Diff & ER -->
+  <section id="bulk" class="guide-sec" data-keywords="一括インポート CSV TSV INSERT 進捗ゲージ 中断 SQLダンプ mysqldump ダミーデータ データ比較 同期SQL ER図 テーブル定義書 Excel Markdown HTML 移行DDL">
+    <h2><span class="sec-num">5</span> 一括インポート・ダンプ・データ比較・ER図</h2>
+    <p class="sec-lead">大容量のデータ投入やバックアップにはリアルタイム進捗ゲージ（%・件数・経過時間）を表示します。</p>
+
+    <div class="capture-wrap">
+      <div class="mock-toolbar">
+        <span class="tbtn on">CSV / TSV → INSERT 文</span>
+        <span class="tbtn">バルク INSERT (200行)</span>
+        <span class="tbtn ok">DBへ直接一括インポート</span>
+      </div>
+      <div class="progress-mock">
+        <div style="display:flex;justify-content:space-between;font-weight:700;">
+          <span>バッチ 17 / 25 を投入中...</span>
+          <span style="color:var(--accent);">68%</span>
+        </div>
+        <div class="progress-bar-bg"><div class="progress-bar-fill"></div></div>
+        <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--mock-muted);font-family:monospace;">
+          <span>進捗: 3,400 / 5,000 行 (バッチ 17/25)</span>
+          <span>経過 2.4 秒</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><strong>CSV / TSV ⇔ INSERT 双方向変換 &amp; 直接一括インポート</strong>CSV/TSV からバルク INSERT を生成し、「DBへ直接一括インポート」で進捗ゲージを見ながら投入できます。途中の「インポート中断」にも対応しています。</div>
+      <div class="legend-item"><strong>SQL ダンプ出力 (mysqldump 互換)</strong><code>mysqldump</code> コマンド不要・SSH 経由でも構造+データを <code>.sql</code> 出力可能。テーブル単位の進捗ゲージと累計行数をリアルタイム表示します。</div>
+      <div class="legend-item"><strong>ダミーデータ一括投入 / データ差分比較・同期</strong>最大 10,000 件のダミーデータ生成・投入や、2テーブル間の差分抽出・同期 SQL 反映もリアルタイム進捗ゲージ付きで実行できます。</div>
+      <div class="legend-item"><strong>ER図・テーブル定義書・移行DDL</strong>外部キー関連線付き ER 図（ドラッグ配置・ズーム対応）、Excel (.xlsx) / Markdown / HTML 形式のテーブル定義書一括出力、移行 DDL 生成を備えています。</div>
+    </div>
+
+    <div class="tip-box">
+      <strong>SQLタブでの複数文一括実行:</strong> <code>.sql</code> ファイルを SQL タブに読み込んで「先頭からすべて」で実行した場合も、結果ペイン上部に実行進捗バーとリアルタイムログが表示されます。
+    </div>
+  </section>
+
+  <!-- 6. Shortcuts -->
+  <section id="shortcuts" class="guide-sec" data-keywords="ショートカット キーバインド F1 F5 F9 F12 Ctrl+Space Tab Enter">
+    <h2><span class="sec-num">6</span> ショートカットキー早見表</h2>
+    <p class="sec-lead">日常的な SQL 作成・実行・グリッド操作の主なショートカット一覧です。</p>
+    <table class="kbd-table">
+      <thead>
+        <tr><th style="width:220px;">キー</th><th>機能</th><th>対象</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><kbd>⌘</kbd> + <kbd>Return</kbd> / <kbd>F5</kbd></td><td>SQL を実行（選択中の実行モードで実行）</td><td>SQLエディタ</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Space</kbd></td><td>SQL / WHERE 補完ポップアップを手動表示</td><td>SQL / WHERE</td></tr>
+        <tr><td><kbd>Tab</kbd> / <kbd>⇧</kbd> + <kbd>Tab</kbd></td><td>補完候補の下移動（1件時は即確定） / 上移動</td><td>補完ポップアップ</td></tr>
+        <tr><td><kbd>F9</kbd></td><td>SQL を自動整形 (フォーマット)</td><td>SQLエディタ</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>/</kbd></td><td>選択行のコメントアウト切替 (<code>--</code>)</td><td>SQLエディタ</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>Z</kbd> / <kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>Z</kbd></td><td>元に戻す / やり直す</td><td>SQLエディタ</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>A</kbd></td><td>グリッド全セル選択（クリック済みの結果表）</td><td>結果グリッド</td></tr>
+        <tr><td><kbd>F12</kbd></td><td>左側データベースツリーの表示 / 非表示切替</td><td>全体</td></tr>
+        <tr><td><kbd>F1</kbd></td><td>この操作ガイド (HTML ヘルプ) をブラウザで開く</td><td>全体</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>開いているメニューや補完ポップアップを閉じる</td><td>全体</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(function() {
+  const root = document.documentElement;
+  const saved = localStorage.getItem('kirisql-help-theme');
+  if (saved) {
+    root.setAttribute('data-theme', saved);
+  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    root.setAttribute('data-theme', 'dark');
+  }
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('kirisql-help-theme', next);
+  });
+
+  const links = Array.from(document.querySelectorAll('.nav-link'));
+  const secs = Array.from(document.querySelectorAll('section.guide-sec'));
+
+  document.getElementById('helpSearch').addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    secs.forEach(sec => {
+      const text = ((sec.dataset.keywords || '') + ' ' + sec.textContent).toLowerCase();
+      sec.classList.toggle('hidden-sec', q.length > 0 && !text.includes(q));
+    });
+  });
+
+  window.addEventListener('scroll', () => {
+    let cur = secs[0]?.id;
+    for (const s of secs) {
+      if (!s.classList.contains('hidden-sec') && s.getBoundingClientRect().top <= 120) {
+        cur = s.id;
+      }
+    }
+    links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

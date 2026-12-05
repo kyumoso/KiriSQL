@@ -1,0 +1,987 @@
+import React, { useEffect, useRef } from "react";
+import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  tooltips,
+} from "@codemirror/view";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentLess,
+  indentMore,
+  indentWithTab,
+  redo,
+  undo,
+} from "@codemirror/commands";
+import {
+  defaultHighlightStyle,
+  HighlightStyle,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import {
+  acceptCompletion,
+  autocompletion,
+  completionKeymap,
+  completionStatus,
+  currentCompletions,
+  moveCompletionSelection,
+  snippetCompletion,
+  startCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from "@codemirror/autocomplete";
+import { MySQL, PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
+import { tags } from "@lezer/highlight";
+import { searchKeymap } from "@codemirror/search";
+import type { ColumnMeta, DbEngine, SqlErrorLocation, TableMeta } from "../types";
+
+const setErrorEffect = StateEffect.define<SqlErrorLocation | null>();
+
+const errorDecorationField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    if (tr.docChanged) return Decoration.none;
+    for (const eff of tr.effects) {
+      if (eff.is(setErrorEffect)) {
+        const loc = eff.value;
+        if (!loc) return Decoration.none;
+        const docLen = tr.state.doc.length;
+        const decos = [];
+        const safeLineNo = Math.min(Math.max(1, loc.lineNumber), tr.state.doc.lines);
+        const line = tr.state.doc.line(safeLineNo);
+        decos.push(Decoration.line({ class: "cm-kiri-err-line" }).range(line.from));
+        if (
+          loc.tokenStart !== null &&
+          loc.tokenEnd !== null &&
+          loc.tokenStart >= 0 &&
+          loc.tokenEnd > loc.tokenStart &&
+          loc.tokenEnd <= docLen
+        ) {
+          decos.push(
+            Decoration.mark({ class: "cm-kiri-err-token" }).range(
+              loc.tokenStart,
+              loc.tokenEnd
+            )
+          );
+        }
+        return Decoration.set(decos, true);
+      }
+    }
+    return value;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const kiriDarkHighlight = HighlightStyle.define([
+  { tag: tags.keyword, color: "#66adff", fontWeight: "600" },
+  { tag: tags.string, color: "#f28b73" },
+  { tag: tags.comment, color: "#6bc97a", fontStyle: "italic" },
+  { tag: tags.number, color: "#e5c07b" },
+  { tag: tags.operator, color: "#c8d0dc" },
+]);
+
+const kiriLightHighlight = HighlightStyle.define([
+  { tag: tags.keyword, color: "#0033d9", fontWeight: "600" },
+  { tag: tags.string, color: "#a31515" },
+  { tag: tags.comment, color: "#00801f", fontStyle: "italic" },
+  { tag: tags.number, color: "#098658" },
+]);
+
+const SQL_KEYWORDS = [
+  "SELECT", "DISTINCT", "FROM", "WHERE", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN",
+  "FULL OUTER JOIN", "CROSS JOIN", "ON", "USING", "AND", "OR", "NOT", "IN",
+  "NOT IN", "EXISTS", "NOT EXISTS", "BETWEEN", "LIKE", "ILIKE", "IS NULL",
+  "IS NOT NULL", "GROUP BY", "ORDER BY", "ASC", "DESC", "HAVING", "LIMIT",
+  "OFFSET", "UNION", "UNION ALL", "WITH", "AS", "CASE", "WHEN", "THEN", "ELSE",
+  "END", "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM",
+  "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE",
+  "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN",
+];
+
+const SQL_SNIPPETS: { label: string; template: string; detail: string; type: string }[] = [
+  { label: "COUNT(*)", template: "COUNT(*)", detail: "集計 · 行数カウント", type: "function" },
+  { label: "SUM()", template: "SUM(${col})", detail: "集計 · 合計", type: "function" },
+  { label: "AVG()", template: "AVG(${col})", detail: "集計 · 平均", type: "function" },
+  { label: "MIN()", template: "MIN(${col})", detail: "集計 · 最小値", type: "function" },
+  { label: "MAX()", template: "MAX(${col})", detail: "集計 · 最大値", type: "function" },
+  { label: "COALESCE()", template: "COALESCE(${expr}, ${fallback})", detail: "NULL置換", type: "function" },
+  { label: "IFNULL()", template: "IFNULL(${expr}, ${fallback})", detail: "NULL置換 (MySQL)", type: "function" },
+  { label: "NULLIF()", template: "NULLIF(${a}, ${b})", detail: "一致時NULL", type: "function" },
+  { label: "CONCAT()", template: "CONCAT(${a}, ${b})", detail: "文字列結合", type: "function" },
+  { label: "SUBSTRING()", template: "SUBSTRING(${str}, ${pos}, ${len})", detail: "部分文字列", type: "function" },
+  { label: "DATE_FORMAT()", template: "DATE_FORMAT(${col}, '%Y-%m-%d')", detail: "日付フォーマット (MySQL)", type: "function" },
+  { label: "TO_CHAR()", template: "TO_CHAR(${col}, 'YYYY-MM-DD')", detail: "日付フォーマット (PG)", type: "function" },
+  { label: "CAST()", template: "CAST(${expr} AS ${type})", detail: "型変換", type: "function" },
+  { label: "NOW()", template: "NOW()", detail: "現在日時", type: "function" },
+  { label: "CURRENT_TIMESTAMP", template: "CURRENT_TIMESTAMP", detail: "現在タイムスタンプ", type: "function" },
+  { label: "CURRENT_DATE", template: "CURRENT_DATE", detail: "現在日付", type: "function" },
+  { label: "ROW_NUMBER()", template: "ROW_NUMBER() OVER (PARTITION BY ${part} ORDER BY ${ord})", detail: "ウィンドウ関数", type: "function" },
+  { label: "CASE WHEN", template: "CASE\n    WHEN ${cond} THEN ${val}\n    ELSE ${other}\nEND", detail: "条件分岐テンプレート", type: "snippet" },
+  { label: "SELECT template", template: "SELECT\n    *\nFROM ${table}\nWHERE ${cond}\nLIMIT 200;", detail: "SELECT雛形", type: "snippet" },
+  { label: "INSERT template", template: "INSERT INTO ${table} (${cols})\nVALUES (${vals});", detail: "INSERT雛形", type: "snippet" },
+  { label: "UPDATE template", template: "UPDATE ${table}\nSET ${col} = ${val}\nWHERE ${cond};", detail: "UPDATE雛形", type: "snippet" },
+];
+
+const ALIAS_STOPWORDS = new Set([
+  "where", "on", "using", "set", "inner", "left", "right", "full", "cross",
+  "outer", "join", "group", "order", "having", "limit", "offset", "union",
+  "values", "select", "from", "and", "or", "as", "into",
+]);
+
+interface ParsedTableRef {
+  schema: string | null;
+  tableName: string;
+  alias: string | null;
+  meta: TableMeta;
+  qualifier: string; // alias if present, else tableName
+}
+
+function getCurrentStatementRange(docText: string, pos: number): { text: string; offset: number } {
+  let start = 0;
+  let end = docText.length;
+  let quote: string | null = null;
+  for (let i = 0; i < docText.length; i++) {
+    const ch = docText[i];
+    if (quote) {
+      if (ch === "\\" && (quote === "'" || quote === '"') && i + 1 < docText.length) {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        if (docText[i + 1] === quote) {
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if ((ch === "-" && docText[i + 1] === "-") || ch === "#") {
+      while (i < docText.length && docText[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && docText[i + 1] === "*") {
+      i += 2;
+      while (i + 1 < docText.length && !(docText[i] === "*" && docText[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    } else if (ch === ";") {
+      if (i < pos) start = i + 1;
+      else {
+        end = i;
+        break;
+      }
+    }
+  }
+  return { text: docText.slice(start, end), offset: start };
+}
+
+function parseTableRefs(stmt: string, tableByName: Map<string, TableMeta>): ParsedTableRef[] {
+  const refs: ParsedTableRef[] = [];
+  const re =
+    /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:([`"\w]+)\.)?([`"\w]+)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(stmt)) !== null) {
+    const sc = m[1] ? m[1].replace(/[`"]/g, "") : null;
+    const rawTbl = m[2].replace(/[`"]/g, "");
+    const meta =
+      (sc ? tableByName.get(`${sc}.${rawTbl}`.toLowerCase()) : undefined) ??
+      tableByName.get(rawTbl.toLowerCase());
+    if (!meta) continue;
+    let alias: string | null = null;
+    if (m[3] && !ALIAS_STOPWORDS.has(m[3].toLowerCase())) {
+      alias = m[3];
+    }
+    refs.push({
+      schema: sc,
+      tableName: meta.name,
+      alias,
+      meta,
+      qualifier: alias ?? meta.name,
+    });
+  }
+  return refs;
+}
+
+function fuzzyScore(query: string, primary: string, secondary?: string | null): number {
+  if (!query) return 1;
+  const q = query.toLowerCase();
+  const p = primary.toLowerCase();
+  if (p === q) return 120;
+  if (p.startsWith(q)) return 95;
+  // snake_case / word boundary initials match (e.g. "obn" -> "official_bank_name")
+  const parts = p.split("_").filter(Boolean);
+  if (parts.length > 1) {
+    const initials = parts.map((s) => s[0]).join("");
+    if (initials.startsWith(q)) return 85;
+  }
+  if (p.includes(q)) return 70;
+  if (secondary) {
+    const sec = secondary.toLowerCase();
+    if (sec.startsWith(q)) return 80;
+    if (sec.includes(q)) return 65;
+  }
+  // Subsequence match
+  let qi = 0;
+  for (let i = 0; i < p.length && qi < q.length; i++) {
+    if (p[i] === q[qi]) qi++;
+  }
+  if (qi === q.length) return 40;
+  return 0;
+}
+
+function suggestJoinConditions(
+  joined: ParsedTableRef,
+  priors: ParsedTableRef[]
+): { expr: string; detail: string; boost: number }[] {
+  const out: { expr: string; detail: string; boost: number }[] = [];
+  const seen = new Set<string>();
+  const add = (expr: string, detail: string, boost: number) => {
+    if (seen.has(expr)) return;
+    seen.add(expr);
+    out.push({ expr, detail, boost });
+  };
+
+  for (const prev of priors) {
+    if (prev.meta.name === joined.meta.name && prev.qualifier === joined.qualifier) continue;
+    // 1. Direct FK from joined -> prev
+    for (const fk of joined.meta.foreignKeys ?? []) {
+      if (fk.targetTable.toLowerCase() === prev.meta.name.toLowerCase()) {
+        add(
+          `${joined.qualifier}.${fk.sourceColumn} = ${prev.qualifier}.${fk.targetColumn}`,
+          `FK: ${joined.meta.name} -> ${prev.meta.name}`,
+          100
+        );
+      }
+    }
+    // 2. Reverse FK from prev -> joined
+    for (const fk of prev.meta.foreignKeys ?? []) {
+      if (fk.targetTable.toLowerCase() === joined.meta.name.toLowerCase()) {
+        add(
+          `${joined.qualifier}.${fk.targetColumn} = ${prev.qualifier}.${fk.sourceColumn}`,
+          `FK: ${prev.meta.name} -> ${joined.meta.name}`,
+          100
+        );
+      }
+    }
+    // 3. Same-name PK/key columns (e.g. bank_code, company_id, user_id)
+    const prevColMap = new Map<string, ColumnMeta>();
+    for (const c of prev.meta.columns) prevColMap.set(c.name.toLowerCase(), c);
+    for (const c of joined.meta.columns) {
+      const low = c.name.toLowerCase();
+      if (low === "created_at" || low === "updated_at" || low === "deleted_at" || low === "del_flg") {
+        continue;
+      }
+      const match = prevColMap.get(low);
+      if (match && (c.isPrimaryKey || match.isPrimaryKey || low.endsWith("_id") || low.endsWith("_code") || low.endsWith("_cd"))) {
+        add(
+          `${joined.qualifier}.${c.name} = ${prev.qualifier}.${match.name}`,
+          `共通キー (${c.logicalComment || c.dataType})`,
+          85
+        );
+      }
+    }
+  }
+  return out;
+}
+
+function toggleSqlLineComment(view: EditorView): boolean {
+  const { from, to } = view.state.selection.main;
+  const startLine = view.state.doc.lineAt(from);
+  const endLine = view.state.doc.lineAt(to);
+  const lines: { from: number; to: number; text: string }[] = [];
+  for (let n = startLine.number; n <= endLine.number; n++) {
+    const ln = view.state.doc.line(n);
+    lines.push({ from: ln.from, to: ln.to, text: ln.text });
+  }
+  const nonEmpty = lines.filter((l) => l.text.trim().length > 0);
+  const allCommented =
+    nonEmpty.length > 0 && nonEmpty.every((l) => l.text.trimStart().startsWith("--"));
+
+  const changes = lines.map((l) => {
+    if (allCommented) {
+      const idx = l.text.indexOf("--");
+      if (idx >= 0) {
+        const removeLen = l.text.slice(idx, idx + 3) === "-- " ? 3 : 2;
+        return { from: l.from + idx, to: l.from + idx + removeLen, insert: "" };
+      }
+      return { from: l.from, to: l.from, insert: "" };
+    }
+    return l.text.length > 0
+      ? { from: l.from, to: l.from, insert: "-- " }
+      : { from: l.from, to: l.from, insert: "" };
+  });
+  view.dispatch({ changes });
+  return true;
+}
+
+function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]>) {
+  return (context: CompletionContext): CompletionResult | null => {
+    try {
+      const tables = tablesRef.current;
+      const tableByName = new Map<string, TableMeta>();
+      const tablesBySchema = new Map<string, TableMeta[]>();
+      for (const t of tables) {
+        tableByName.set(t.name.toLowerCase(), t);
+        if (t.schema) {
+          tableByName.set(`${t.schema}.${t.name}`.toLowerCase(), t);
+          const list = tablesBySchema.get(t.schema.toLowerCase()) ?? [];
+          list.push(t);
+          tablesBySchema.set(t.schema.toLowerCase(), list);
+        }
+      }
+      const docLen = context.state.doc.length;
+      const winStart = Math.max(0, context.pos - 4000);
+      const winEnd = Math.min(docLen, context.pos + 2000);
+      const windowText = context.state.sliceDoc(winStart, winEnd);
+      const localPos = context.pos - winStart;
+      const { text: stmtText, offset: localStmtOffset } = getCurrentStatementRange(
+        windowText,
+        localPos
+      );
+      const relPos = Math.max(0, localPos - localStmtOffset);
+      const beforeCursorInStmt = stmtText.slice(0, relPos);
+      const refs = parseTableRefs(stmtText, tableByName);
+
+    // 1. Dot-triggered completion: `alias.` / `table.` / `schema.` (triggers immediately on `.`)
+    const dotMatch = context.matchBefore(/[A-Za-z0-9_`"]+\.[A-Za-z0-9_\u3040-\u30ff\u4e00-\u9fff]*/);
+    if (dotMatch) {
+      const dotIdx = dotMatch.text.indexOf(".");
+      const prefix = dotMatch.text.slice(0, dotIdx).replace(/[`"]/g, "").toLowerCase();
+      const typed = dotMatch.text.slice(dotIdx + 1);
+      const from = dotMatch.from + dotIdx + 1;
+
+      const refMatch = refs.find(
+        (r) =>
+          (r.alias && r.alias.toLowerCase() === prefix) ||
+          r.tableName.toLowerCase() === prefix
+      );
+      const targetTbl = refMatch?.meta ?? tableByName.get(prefix);
+
+      if (targetTbl) {
+        const opts: (Completion & { _score: number })[] = [];
+        for (const c of targetTbl.columns) {
+          const sc = fuzzyScore(typed, c.name, c.logicalComment);
+          if (typed && sc === 0) continue;
+          const pkTag = c.isPrimaryKey ? "PK · " : "";
+          opts.push({
+            label: c.name,
+            type: c.isPrimaryKey ? "constant" : "property",
+            detail: `${pkTag}${[c.logicalComment, c.dataType].filter(Boolean).join(" · ")}`,
+            _score: sc + (c.isPrimaryKey ? 20 : 10),
+          });
+        }
+        if (!typed || "*".startsWith(typed)) {
+          opts.push({
+            label: "*",
+            type: "keyword",
+            detail: `${targetTbl.name} の全カラム`,
+            _score: 5,
+          });
+        }
+        if (!typed && targetTbl.columns.length > 0 && targetTbl.columns.length <= 40) {
+          const qual = refMatch?.qualifier ?? targetTbl.name;
+          const allCols = targetTbl.columns.map((c) => `${qual}.${c.name}`).join(",\n    ");
+          opts.push({
+            label: "(全カラム展開)",
+            apply: (view, _comp, f, t) => {
+              const replaceFrom = dotMatch.from;
+              view.dispatch({
+                changes: { from: replaceFrom, to: t, insert: allCols },
+                selection: { anchor: replaceFrom + allCols.length },
+              });
+            },
+            type: "snippet",
+            detail: `${targetTbl.columns.length} カラムを展開`,
+            _score: 4,
+          });
+        }
+        opts.sort((a, b) => b._score - a._score);
+        return {
+          from,
+          options: opts.map(({ _score, ...rest }) => rest),
+          filter: false,
+        };
+      }
+
+      const schemaTables = tablesBySchema.get(prefix);
+      if (schemaTables) {
+        const opts = schemaTables
+          .map((t) => ({
+            label: t.name,
+            type: "class",
+            detail: t.logicalComment ? `${t.logicalComment} (${t.tableType})` : t.tableType,
+            _score: fuzzyScore(typed, t.name, t.logicalComment),
+          }))
+          .filter((o) => !typed || o._score > 0)
+          .sort((a, b) => b._score - a._score);
+        return {
+          from,
+          options: opts.map(({ _score, ...rest }) => rest),
+          filter: false,
+        };
+      }
+    }
+
+    // Extract current word (supports ASCII identifiers + Japanese logical-name search!)
+    const word = context.matchBefore(/[A-Za-z0-9_\u3040-\u30ff\u4e00-\u9fff]+/);
+    const typed = word ? word.text : "";
+    const from = word ? word.from : context.pos;
+    const prefixBeforeWord = beforeCursorInStmt
+      .slice(0, beforeCursorInStmt.length - typed.length)
+      .trimEnd();
+
+    // Determine SQL Clause Context
+    const beforeWordRaw = beforeCursorInStmt.slice(0, beforeCursorInStmt.length - typed.length);
+    const hasTrailingSpace = /\s$/.test(beforeWordRaw);
+    const isTableClause = /\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE|TABLE)\s*$/i.test(prefixBeforeWord);
+    const isJoinOnClause = /\bON\s*$/i.test(prefixBeforeWord) && /\bJOIN\b/i.test(prefixBeforeWord);
+    const isAfterJoinTable =
+      /\bJOIN\s+(?:[`"\w]+\.)?[`"\w]+(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?$/i.test(
+        prefixBeforeWord
+      ) && hasTrailingSpace;
+    const isAfterSelectItem =
+      /\bSELECT\b/i.test(prefixBeforeWord) &&
+      !/\bFROM\b/i.test(prefixBeforeWord) &&
+      /(?:\*|[A-Za-z0-9_`")\]])\s*$/.test(prefixBeforeWord) &&
+      !/\b(?:SELECT|DISTINCT|AS|ALL|CASE|WHEN|THEN|ELSE|AND|OR|NOT)\s*$/i.test(prefixBeforeWord) &&
+      hasTrailingSpace;
+    const isAfterFromTable =
+      /\bFROM\s+(?:[`"\w]+\.)?[`"\w]+(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?$/i.test(
+        prefixBeforeWord
+      ) && hasTrailingSpace;
+    const isSelectStart = /\bSELECT(?:\s+DISTINCT)?\s*$/i.test(prefixBeforeWord);
+    const isColumnClause =
+      /\b(?:SELECT|DISTINCT|WHERE|AND|OR|HAVING|BY|SET)\s*$/i.test(prefixBeforeWord) ||
+      /,\s*$/.test(prefixBeforeWord);
+    const isAfterOperator = /(?:=|!=|<>|<=|>=|<|>|\bIS|\bIN\s*\()\s*$/i.test(prefixBeforeWord);
+
+    // Auto-trigger immediately after SQL clauses (even with 0 chars typed!)
+    const shouldAutoTriggerOnEmpty =
+      !typed &&
+      /\s$/.test(beforeCursorInStmt) &&
+      (isTableClause ||
+        isJoinOnClause ||
+        isAfterJoinTable ||
+        isAfterSelectItem ||
+        isAfterFromTable ||
+        isColumnClause ||
+        isAfterOperator);
+
+    if (!typed && !context.explicit && !shouldAutoTriggerOnEmpty) {
+      return null;
+    }
+
+    const candidates: (Completion & { _score: number })[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (key: string, score: number, item: Completion) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push({ ...item, _score: score });
+    };
+
+    // Context 0a: Right after `SELECT * ` or `SELECT col ` -> prioritize `FROM`!
+    if (isAfterSelectItem) {
+      const nextClauses: { label: string; detail: string; base: number }[] = [
+        { label: "FROM", detail: "対象テーブルを指定", base: 650 },
+        { label: "AS", detail: "カラム別名を指定", base: 520 },
+      ];
+      for (const nc of nextClauses) {
+        const sc = fuzzyScore(typed, nc.label);
+        if (typed && sc === 0) continue;
+        pushUnique(`kw:${nc.label}`, nc.base + sc, {
+          label: nc.label,
+          type: "keyword",
+          detail: nc.detail,
+        });
+      }
+    }
+
+    // Context 0b: Right after `FROM table ` -> prioritize `WHERE`, `JOIN`, `ORDER BY`, `GROUP BY`, `LIMIT`
+    if (isAfterFromTable) {
+      const postFrom: { label: string; detail: string; base: number }[] = [
+        { label: "WHERE", detail: "抽出条件", base: 620 },
+        { label: "INNER JOIN", detail: "内部結合", base: 600 },
+        { label: "LEFT JOIN", detail: "左外部結合", base: 595 },
+        { label: "ORDER BY", detail: "並び替え", base: 580 },
+        { label: "GROUP BY", detail: "グループ化", base: 570 },
+        { label: "LIMIT", detail: "件数制限", base: 560 },
+        { label: "AS", detail: "テーブル別名", base: 540 },
+      ];
+      for (const pf of postFrom) {
+        const sc = fuzzyScore(typed, pf.label);
+        if (typed && sc === 0) continue;
+        pushUnique(`kw:${pf.label}`, pf.base + sc, {
+          label: pf.label,
+          type: "keyword",
+          detail: pf.detail,
+        });
+      }
+    }
+
+    // Context 0c: Right after `SELECT ` -> include `*`
+    if (isSelectStart && (!typed || "*".startsWith(typed))) {
+      pushUnique("kw:*", 350, {
+        label: "*",
+        type: "keyword",
+        detail: "全カラムを取得",
+      });
+    }
+
+    // Context A: JOIN ... ON -> FK-aware join condition suggestions first!
+    if ((isJoinOnClause || isAfterJoinTable) && refs.length >= 2) {
+      const joined = refs[refs.length - 1];
+      const priors = refs.slice(0, -1);
+      for (const sug of suggestJoinConditions(joined, priors)) {
+        const insertStr = isAfterJoinTable ? `ON ${sug.expr}` : sug.expr;
+        const sc = typed ? fuzzyScore(typed, insertStr, sug.detail) : 100;
+        if (!typed || sc > 0) {
+          pushUnique(`join:${insertStr}`, 500 + sug.boost + sc, {
+            label: insertStr,
+            type: "interface",
+            detail: sug.detail,
+          });
+        }
+      }
+    }
+
+    // Context B: After FROM / JOIN / UPDATE / INTO -> Prioritize Tables & Schemas
+    if (isTableClause) {
+      for (const t of tables) {
+        const sc = fuzzyScore(typed, t.name, t.logicalComment);
+        if (typed && sc === 0) continue;
+        pushUnique(`tbl:${t.schema}.${t.name}`, 300 + sc, {
+          label: t.name,
+          type: "class",
+          detail: t.logicalComment ? `${t.logicalComment} (${t.schema})` : t.schema,
+        });
+      }
+      for (const scName of tablesBySchema.keys()) {
+        const sc = fuzzyScore(typed, scName);
+        if (typed && sc === 0) continue;
+        pushUnique(`sc:${scName}`, 240 + sc, {
+          label: scName,
+          type: "namespace",
+          detail: "スキーマ",
+        });
+      }
+    }
+
+    // Context C: Columns of referenced tables (always high priority in SELECT/WHERE/ON/ORDER BY/GROUP BY/SET)
+    if (refs.length > 0 && !isTableClause) {
+      const multiRef = refs.length > 1;
+      for (const r of refs) {
+        // Also suggest alias/table qualifier itself (e.g. `a.` or `a_bank.`)
+        if (r.alias) {
+          const alScore = fuzzyScore(typed, r.alias, r.meta.name);
+          if (!typed || alScore > 0) {
+            pushUnique(`al:${r.alias}`, 260 + alScore, {
+              label: r.alias,
+              type: "variable",
+              detail: `エイリアス (${r.meta.name}${r.meta.logicalComment ? " · " + r.meta.logicalComment : ""})`,
+            });
+          }
+        }
+        for (const c of r.meta.columns) {
+          const sc = fuzzyScore(typed, c.name, c.logicalComment);
+          if (typed && sc === 0) continue;
+          const label = multiRef ? `${r.qualifier}.${c.name}` : c.name;
+          const pkTag = c.isPrimaryKey ? "PK · " : "";
+          pushUnique(`col:${label.toLowerCase()}`, (isColumnClause || isJoinOnClause ? 320 : 250) + (c.isPrimaryKey ? 15 : 0) + sc, {
+            label,
+            type: c.isPrimaryKey ? "constant" : "property",
+            detail: `${pkTag}${[c.logicalComment, `${r.meta.name}.${c.dataType}`].filter(Boolean).join(" · ")}`,
+          });
+        }
+      }
+    }
+
+    // Context D: After comparison operator (`=`, `IS`, `IN (`) -> NULL / literals
+    if (isAfterOperator) {
+      for (const lit of ["NULL", "NOT NULL", "TRUE", "FALSE", "CURRENT_DATE", "CURRENT_TIMESTAMP"]) {
+        const sc = fuzzyScore(typed, lit);
+        if (typed && sc === 0) continue;
+        pushUnique(`lit:${lit}`, 280 + sc, {
+          label: lit,
+          type: "keyword",
+          detail: "リテラル",
+        });
+      }
+    }
+
+    // Context E: All tables (when typing outside FROM/JOIN or explicit)
+    if (!isTableClause) {
+      for (const t of tables) {
+        const sc = fuzzyScore(typed, t.name, t.logicalComment);
+        if (typed && sc === 0) continue;
+        if (!typed && refs.length > 0 && isColumnClause) continue;
+        pushUnique(`tbl:${t.name.toLowerCase()}`, 160 + sc, {
+          label: t.name,
+          type: "class",
+          detail: t.logicalComment ? `${t.logicalComment} (${t.schema})` : t.schema,
+        });
+      }
+    }
+
+    // Context F: SQL Functions & Snippets
+    if (!isTableClause) {
+      for (const sn of SQL_SNIPPETS) {
+        const sc = fuzzyScore(typed, sn.label, sn.detail);
+        if (typed && sc === 0) continue;
+        if (!typed && isColumnClause && refs.length > 0 && sn.type === "snippet") continue;
+        pushUnique(`fn:${sn.label}`, 110 + sc, snippetCompletion(sn.template, {
+          label: sn.label,
+          type: sn.type,
+          detail: sn.detail,
+        }));
+      }
+    }
+
+    // Context G: SQL Keywords
+    if (!isTableClause || typed.length > 0) {
+      for (const kw of SQL_KEYWORDS) {
+        const sc = fuzzyScore(typed, kw);
+        if (typed && sc === 0) continue;
+        if (!typed && isTableClause) continue;
+        pushUnique(`kw:${kw}`, 60 + sc, {
+          label: kw,
+          type: "keyword",
+          detail: "SQL",
+        });
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => b._score - a._score);
+
+    return {
+      from,
+      options: candidates.slice(0, 60).map(({ _score, ...rest }) => rest),
+      filter: false,
+    };
+    } catch {
+      return null;
+    }
+  };
+}
+
+export interface SqlEditorHandle {
+  getSelection: () => { start: number; end: number };
+  insertAtCursor: (text: string) => void;
+  focus: () => void;
+  undo: () => void;
+  redo: () => void;
+  toggleComment: () => void;
+  indent: () => void;
+  outdent: () => void;
+  triggerCompletion: () => void;
+}
+
+interface SqlEditorPaneProps {
+  value: string;
+  engine: DbEngine;
+  tables: TableMeta[];
+  dark: boolean;
+  accentColor?: string;
+  errorLocation: SqlErrorLocation | null;
+  onChange: (next: string) => void;
+  onExecute: () => void;
+  onFormat?: () => void;
+  onCursorChange: (line: number, col: number) => void;
+  editorRef?: React.MutableRefObject<SqlEditorHandle | null>;
+}
+
+export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
+  value,
+  engine,
+  tables,
+  dark,
+  accentColor,
+  errorLocation,
+  onChange,
+  onExecute,
+  onFormat,
+  onCursorChange,
+  editorRef,
+}) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const valueRef = useRef(value);
+  const tablesRef = useRef(tables);
+  const lastEmittedRef = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  const onExecuteRef = useRef(onExecute);
+  const onFormatRef = useRef(onFormat);
+  const onCursorRef = useRef(onCursorChange);
+  valueRef.current = value;
+  tablesRef.current = tables;
+  onChangeRef.current = onChange;
+  onExecuteRef.current = onExecute;
+  onFormatRef.current = onFormat;
+  onCursorRef.current = onCursorChange;
+
+  useEffect(() => {
+    if (!hostRef.current) return;
+    const dialect =
+      engine === "postgresql" ? PostgreSQL : engine === "sqlite" ? SQLite : MySQL;
+    const kiriSource = buildKiriCompletionSource(tablesRef);
+
+    const runKeymap = keymap.of([
+      {
+        key: "Mod-Enter",
+        run: () => {
+          onExecuteRef.current();
+          return true;
+        },
+      },
+      {
+        key: "F5",
+        run: () => {
+          onExecuteRef.current();
+          return true;
+        },
+      },
+      {
+        key: "F9",
+        run: () => {
+          if (onFormatRef.current) {
+            onFormatRef.current();
+            return true;
+          }
+          return false;
+        },
+      },
+      {
+        key: "Mod-/",
+        run: toggleSqlLineComment,
+      },
+      {
+        key: "Ctrl-Space",
+        run: startCompletion,
+      },
+      {
+        key: "Alt-Escape",
+        run: startCompletion,
+      },
+      {
+        key: "Tab",
+        run: (view) => {
+          if (completionStatus(view.state) === "active") {
+            const list = currentCompletions(view.state);
+            if (list.length === 1) return acceptCompletion(view);
+            return moveCompletionSelection(true)(view);
+          }
+          return false;
+        },
+      },
+      {
+        key: "Shift-Tab",
+        run: (view) => {
+          if (completionStatus(view.state) === "active") {
+            return moveCompletionSelection(false)(view);
+          }
+          return false;
+        },
+      },
+      ...completionKeymap,
+      indentWithTab,
+      ...defaultKeymap,
+      ...historyKeymap,
+      ...searchKeymap,
+    ]);
+
+    const state = EditorState.create({
+      doc: valueRef.current,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightActiveLine(),
+        drawSelection(),
+        history(),
+        tooltips({ parent: document.body }),
+        sql({ dialect, upperCaseKeywords: true }),
+        autocompletion({
+          activateOnTyping: true,
+          activateOnTypingDelay: 40,
+          maxRenderedOptions: 60,
+          override: [kiriSource],
+        }),
+        syntaxHighlighting(dark ? kiriDarkHighlight : kiriLightHighlight),
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        errorDecorationField,
+        runKeymap,
+        EditorView.domEventHandlers({
+          keydown: (e, view) => {
+            if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "Space" || e.key === " ")) {
+              e.preventDefault();
+              startCompletion(view);
+              return true;
+            }
+            return false;
+          },
+        }),
+        EditorView.updateListener.of((upd) => {
+          if (upd.docChanged) {
+            const nextDoc = upd.state.doc.toString();
+            lastEmittedRef.current = nextDoc;
+            onChangeRef.current(nextDoc);
+          }
+          if (upd.selectionSet || upd.docChanged) {
+            try {
+              const head = upd.state.selection.main.head;
+              const ln = upd.state.doc.lineAt(head);
+              onCursorRef.current(ln.number, head - ln.from + 1);
+            } catch {}
+          }
+        }),
+        EditorView.theme(
+          {
+            "&": {
+              height: "100%",
+              fontSize: "12.5px",
+              fontFamily:
+                'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+              backgroundColor: dark ? "#1c1f26" : "#ffffff",
+              color: dark ? "#edf2fa" : "#1a1f28",
+            },
+            ".cm-content": {
+              caretColor: dark ? "#ffffff" : "#0066cc",
+            },
+            ".cm-scroller": { overflow: "auto", fontFamily: "inherit" },
+            ".cm-gutters": {
+              backgroundColor: dark ? "#242630" : "#f2f3f6",
+              color: dark ? "#9aa4b8" : "#5a6475",
+              borderRight: `1px solid ${dark ? "#404759" : "#c9ced7"}`,
+            },
+            ".cm-activeLine": {
+              backgroundColor: dark
+                ? "rgba(255,255,255,0.035)"
+                : "rgba(37,99,235,0.04)",
+            },
+            ".cm-activeLineGutter": {
+              backgroundColor: dark
+                ? "rgba(255,255,255,0.06)"
+                : "rgba(37,99,235,0.08)",
+            },
+            ".cm-cursor, .cm-dropCursor": {
+              borderLeft: `2px solid ${dark ? "#ffffff" : accentColor || "#0066cc"}`,
+            },
+            "&.cm-focused .cm-selectionBackground, ::selection": {
+              backgroundColor: dark
+                ? "rgba(59, 136, 232, 0.36)"
+                : "rgba(0, 102, 204, 0.22)",
+            },
+          },
+          { dark }
+        ),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: hostRef.current });
+    viewRef.current = view;
+
+    if (editorRef) {
+      editorRef.current = {
+        getSelection: () => {
+          const sel = view.state.selection.main;
+          return { start: sel.from, end: sel.to };
+        },
+        insertAtCursor: (text: string) => {
+          const sel = view.state.selection.main;
+          view.dispatch({
+            changes: { from: sel.from, to: sel.to, insert: text },
+            selection: { anchor: sel.from + text.length },
+          });
+          view.focus();
+        },
+        focus: () => view.focus(),
+        undo: () => {
+          undo(view);
+          view.focus();
+        },
+        redo: () => {
+          redo(view);
+          view.focus();
+        },
+        toggleComment: () => {
+          toggleSqlLineComment(view);
+          view.focus();
+        },
+        indent: () => {
+          indentMore(view);
+          view.focus();
+        },
+        outdent: () => {
+          indentLess(view);
+          view.focus();
+        },
+        triggerCompletion: () => {
+          view.focus();
+          startCompletion(view);
+        },
+      };
+    }
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, [engine, dark, accentColor]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (lastEmittedRef.current === value) return;
+    const cur = view.state.doc.toString();
+    if (cur !== value) {
+      lastEmittedRef.current = value;
+      view.dispatch({
+        changes: { from: 0, to: cur.length, insert: value },
+      });
+    }
+  }, [value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: setErrorEffect.of(errorLocation) });
+    if (errorLocation) {
+      const safeLine = Math.min(
+        Math.max(1, errorLocation.lineNumber),
+        view.state.doc.lines
+      );
+      const pos = view.state.doc.line(safeLine).from;
+      view.dispatch({
+        effects: EditorView.scrollIntoView(pos, { y: "center" }),
+      });
+    }
+  }, [errorLocation]);
+
+  const rulerLine =
+    "....+....10...+....20...+....30...+....40...+....50...+....60...+....70...+....80...+....90...+...100...+...110...+...120";
+
+  return (
+    <div className="sql-editor-wrapper">
+      <div className="sql-column-ruler">{rulerLine}</div>
+      <div
+        className="sql-editor-host"
+        style={{
+          borderTop: accentColor ? `2px solid ${accentColor}` : undefined,
+        }}
+        ref={hostRef}
+      />
+    </div>
+  );
+};

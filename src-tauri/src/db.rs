@@ -1,0 +1,3281 @@
+use crate::models::{
+    BatchExecutionResponse, BatchStatementItem, ColumnMeta, ConnectionProfile, DbEngine,
+    DmlProgressEvent, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
+    FileBatchProgressEvent, ForeignKeyMeta, HistoryEntry, IndexMeta, QueryResult, SchemaSnapshot,
+    SqlErrorLocation, SqlProgressEvent, TableMeta, TriggerMeta,
+};
+use crate::sql_utils::{
+    resolve_error_location, split_statements_with_spans_for_engine, sql_command_preview,
+    validate_read_only_sql_for_engine, StatementSpan,
+};
+use crate::ssh::SshTunnelGuard;
+use crate::storage;
+use chrono::Local;
+use rusqlite::Connection as SqliteConn;
+use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlPoolOptions, MySqlRow, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions, PgRow, PgSslMode};
+use sqlx::{Column, Connection, MySqlPool, PgPool, Row, TypeInfo, ValueRef};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::Mutex as AsyncMutex;
+use uuid::Uuid;
+
+pub struct PinnedMysqlConn {
+    pub conn: MySqlConnection,
+    pub in_transaction: bool,
+}
+
+pub struct PinnedPgConn {
+    pub conn: PgConnection,
+    pub in_transaction: bool,
+}
+
+pub enum DriverHandle {
+    Mysql(MySqlPool),
+    Postgres(PgPool),
+    Sqlite(StdMutex<SqliteConn>),
+}
+
+pub struct ActiveSession {
+    pub profile: ConnectionProfile,
+    pub driver: DriverHandle,
+    pub active_schema: String,
+    pub available_schemas: Vec<String>,
+    pub mysql_opts: Option<MySqlConnectOptions>,
+    pub pg_opts: Option<PgConnectOptions>,
+    pub tab_mysql_conns: HashMap<String, Arc<AsyncMutex<PinnedMysqlConn>>>,
+    pub tab_pg_conns: HashMap<String, Arc<AsyncMutex<PinnedPgConn>>>,
+    pub _tunnel: Option<SshTunnelGuard>,
+}
+
+pub const MAX_QUERY_RESULT_ROWS: usize = 10_000;
+
+pub struct SqlCancelSignal {
+    pub cancelled: AtomicBool,
+    pub notify: tokio::sync::Notify,
+}
+
+impl SqlCancelSignal {
+    pub fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+
+    pub fn trigger(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+pub struct AppState {
+    pub sessions: AsyncMutex<HashMap<String, Arc<AsyncMutex<ActiveSession>>>>,
+    pub file_batch_cancel: Arc<AtomicBool>,
+    pub sql_batch_cancels: AsyncMutex<HashMap<String, Arc<SqlCancelSignal>>>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            sessions: AsyncMutex::new(HashMap::new()),
+            file_batch_cancel: Arc::new(AtomicBool::new(false)),
+            sql_batch_cancels: AsyncMutex::new(HashMap::new()),
+        }
+    }
+}
+
+pub async fn cancel_sql_batch(state: &AppState, tab_id: &str) {
+    let sig = state.sql_batch_cancels.lock().await.get(tab_id).cloned();
+    if let Some(s) = sig {
+        s.trigger();
+    }
+}
+
+fn mysql_cell_to_string(row: &MySqlRow, idx: usize) -> Option<String> {
+    let raw = row.try_get_raw(idx).ok()?;
+    if raw.is_null() {
+        return None;
+    }
+    let type_name = row.column(idx).type_info().name().to_uppercase();
+    if let Ok(v) = row.try_get::<String, _>(idx) {
+        return Some(v);
+    }
+    if type_name.contains("BOOL") {
+        if let Ok(v) = row.try_get::<bool, _>(idx) {
+            return Some(if v { "1" } else { "0" }.to_string());
+        }
+    }
+    if let Ok(v) = row.try_get::<i64, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<u64, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<f64, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<sqlx::types::BigDecimal, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveDateTime, _>(idx) {
+        return Some(v.format("%Y-%m-%d %H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::DateTime<chrono::Utc>, _>(idx) {
+        return Some(v.format("%Y-%m-%d %H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveDate, _>(idx) {
+        return Some(v.format("%Y-%m-%d").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveTime, _>(idx) {
+        return Some(v.format("%H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<serde_json::Value, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(bytes) = row.try_get::<Vec<u8>, _>(idx) {
+        return Some(String::from_utf8_lossy(&bytes).to_string());
+    }
+    Some(String::new())
+}
+
+fn pg_cell_to_string(row: &PgRow, idx: usize) -> Option<String> {
+    let raw = row.try_get_raw(idx).ok()?;
+    if raw.is_null() {
+        return None;
+    }
+    if let Ok(v) = row.try_get::<String, _>(idx) {
+        return Some(v);
+    }
+    if let Ok(v) = row.try_get::<bool, _>(idx) {
+        return Some(if v { "true" } else { "false" }.to_string());
+    }
+    if let Ok(v) = row.try_get::<i16, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<i32, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<i64, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<f32, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<f64, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<sqlx::types::BigDecimal, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveDateTime, _>(idx) {
+        return Some(v.format("%Y-%m-%d %H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::DateTime<chrono::Utc>, _>(idx) {
+        return Some(v.format("%Y-%m-%d %H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveDate, _>(idx) {
+        return Some(v.format("%Y-%m-%d").to_string());
+    }
+    if let Ok(v) = row.try_get::<chrono::NaiveTime, _>(idx) {
+        return Some(v.format("%H:%M:%S").to_string());
+    }
+    if let Ok(v) = row.try_get::<Uuid, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(v) = row.try_get::<serde_json::Value, _>(idx) {
+        return Some(v.to_string());
+    }
+    if let Ok(bytes) = row.try_get::<Vec<u8>, _>(idx) {
+        return Some(String::from_utf8_lossy(&bytes).to_string());
+    }
+    Some(String::new())
+}
+
+fn mysql_stmt_returns_rows(sql: &str) -> bool {
+    let trimmed = crate::sql_utils::strip_leading_comments(sql);
+    let first = trimmed
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("")
+        .to_uppercase();
+    matches!(
+        first.as_str(),
+        "SELECT" | "WITH" | "SHOW" | "DESC" | "DESCRIBE" | "EXPLAIN" | "VALUES" | "TABLE" | "CHECK" | "ANALYZE" | "OPTIMIZE" | "REPAIR"
+    )
+}
+
+fn pg_stmt_returns_rows(sql: &str) -> bool {
+    let trimmed = crate::sql_utils::strip_leading_comments(sql);
+    let upper = trimmed.to_uppercase();
+    let first = upper
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("");
+    matches!(first, "SELECT" | "WITH" | "SHOW" | "EXPLAIN" | "VALUES" | "TABLE")
+        || upper.contains("RETURNING ")
+}
+
+fn update_tx_state_from_sql(sql: &str, in_tx: &mut bool) {
+    let trimmed = crate::sql_utils::strip_leading_comments(sql);
+    let compact: String = trimmed
+        .split_whitespace()
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_uppercase();
+    if compact.starts_with("START TRANSACTION")
+        || compact == "BEGIN"
+        || compact.starts_with("BEGIN ")
+        || compact.starts_with("BEGIN;")
+    {
+        *in_tx = true;
+    } else if compact.starts_with("COMMIT")
+        || (compact.starts_with("ROLLBACK") && !compact.contains("TO "))
+    {
+        *in_tx = false;
+    }
+}
+
+async fn execute_raw_mysql(
+    conn: &mut MySqlConnection,
+    sql: &str,
+    max_rows: Option<usize>,
+) -> QueryResult {
+    let start = Instant::now();
+    if mysql_stmt_returns_rows(sql) {
+        match sqlx::Executor::fetch_all(&mut *conn, sql).await {
+            Ok(rows) => {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let total_fetched = rows.len();
+                let (limit, truncated) = match max_rows {
+                    Some(cap) if total_fetched > cap => (cap, true),
+                    _ => (total_fetched, false),
+                };
+                let cols: Vec<String> = if let Some(first) = rows.first() {
+                    first
+                        .columns()
+                        .iter()
+                        .map(|c| c.name().to_string())
+                        .collect()
+                } else if let Ok(desc) = sqlx::Executor::describe(&mut *conn, sql).await {
+                    desc.columns()
+                        .iter()
+                        .map(|c| c.name().to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let mut out_rows = Vec::with_capacity(limit);
+                for r in rows.iter().take(limit) {
+                    let mut vals = Vec::with_capacity(cols.len());
+                    for i in 0..cols.len() {
+                        vals.push(mysql_cell_to_string(r, i));
+                    }
+                    out_rows.push(vals);
+                }
+                let msg = if truncated {
+                    format!(
+                        "{} 件表示（全 {} 件から上限 {} 件で打ち切り / {:.1} ms）",
+                        out_rows.len(),
+                        total_fetched,
+                        limit,
+                        ms
+                    )
+                } else {
+                    format!("{} 件取得 ({:.1} ms)", out_rows.len(), ms)
+                };
+                QueryResult {
+                    columns: cols,
+                    rows: out_rows,
+                    affected_rows: None,
+                    status_message: msg,
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQL実行エラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    } else {
+        match sqlx::Executor::execute(&mut *conn, sql).await {
+            Ok(res) => {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let aff = res.rows_affected();
+                let msg = if aff > 0 {
+                    format!("{aff} 件反映 ({ms:.1} ms)")
+                } else {
+                    format!("実行完了 ({ms:.1} ms)")
+                };
+                QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: Some(aff),
+                    status_message: msg,
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated: false,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQL実行エラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    }
+}
+
+async fn execute_single_mysql(pool: &MySqlPool, sql: &str) -> QueryResult {
+    match pool.acquire().await {
+        Ok(mut conn) => execute_raw_mysql(&mut conn, sql, None).await,
+        Err(e) => QueryResult {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            affected_rows: None,
+            status_message: format!("MySQL接続取得エラー: {e}"),
+            execution_time_ms: 0.0,
+            is_error: true,
+            truncated: false,
+        },
+    }
+}
+
+async fn execute_raw_pg(
+    conn: &mut PgConnection,
+    sql: &str,
+    max_rows: Option<usize>,
+) -> QueryResult {
+    let start = Instant::now();
+    if pg_stmt_returns_rows(sql) {
+        match sqlx::Executor::fetch_all(&mut *conn, sql).await {
+            Ok(rows) => {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let total_fetched = rows.len();
+                let (limit, truncated) = match max_rows {
+                    Some(cap) if total_fetched > cap => (cap, true),
+                    _ => (total_fetched, false),
+                };
+                let cols: Vec<String> = if let Some(first) = rows.first() {
+                    first
+                        .columns()
+                        .iter()
+                        .map(|c| c.name().to_string())
+                        .collect()
+                } else if let Ok(desc) = sqlx::Executor::describe(&mut *conn, sql).await {
+                    desc.columns()
+                        .iter()
+                        .map(|c| c.name().to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let mut out_rows = Vec::with_capacity(limit);
+                for r in rows.iter().take(limit) {
+                    let mut vals = Vec::with_capacity(cols.len());
+                    for i in 0..cols.len() {
+                        vals.push(pg_cell_to_string(r, i));
+                    }
+                    out_rows.push(vals);
+                }
+                let msg = if truncated {
+                    format!(
+                        "{} 件表示（全 {} 件から上限 {} 件で打ち切り / {:.1} ms）",
+                        out_rows.len(),
+                        total_fetched,
+                        limit,
+                        ms
+                    )
+                } else {
+                    format!("{} 件取得 ({:.1} ms)", out_rows.len(), ms)
+                };
+                QueryResult {
+                    columns: cols,
+                    rows: out_rows,
+                    affected_rows: None,
+                    status_message: msg,
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQL実行エラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    } else {
+        match sqlx::Executor::execute(&mut *conn, sql).await {
+            Ok(res) => {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let aff = res.rows_affected();
+                let msg = if aff > 0 {
+                    format!("{aff} 件反映 ({ms:.1} ms)")
+                } else {
+                    format!("実行完了 ({ms:.1} ms)")
+                };
+                QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: Some(aff),
+                    status_message: msg,
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated: false,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQL実行エラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    }
+}
+
+async fn execute_single_pg(pool: &PgPool, sql: &str) -> QueryResult {
+    match pool.acquire().await {
+        Ok(mut conn) => execute_raw_pg(&mut conn, sql, None).await,
+        Err(e) => QueryResult {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            affected_rows: None,
+            status_message: format!("PostgreSQL接続取得エラー: {e}"),
+            execution_time_ms: 0.0,
+            is_error: true,
+            truncated: false,
+        },
+    }
+}
+
+fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) -> QueryResult {
+    let start = Instant::now();
+    let trimmed = crate::sql_utils::strip_leading_comments(sql);
+    let upper = trimmed.to_uppercase();
+    let returns_rows = upper.starts_with("SELECT")
+        || upper.starts_with("WITH")
+        || upper.starts_with("PRAGMA")
+        || upper.starts_with("EXPLAIN")
+        || upper.starts_with("VALUES");
+
+    if returns_rows {
+        let mut stmt = match conn.prepare(sql) {
+            Ok(s) => s,
+            Err(e) => {
+                return QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: None,
+                    status_message: format!("SQLiteエラー: {e}"),
+                    execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                    is_error: true,
+                    truncated: false,
+                };
+            }
+        };
+        let cols: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
+        let col_count = cols.len();
+        let rows_iter = stmt.query_map([], |row| {
+            let mut vals = Vec::with_capacity(col_count);
+            for i in 0..col_count {
+                let v = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => None,
+                    rusqlite::types::ValueRef::Integer(n) => Some(n.to_string()),
+                    rusqlite::types::ValueRef::Real(f) => Some(f.to_string()),
+                    rusqlite::types::ValueRef::Text(b) => {
+                        Some(String::from_utf8_lossy(b).to_string())
+                    }
+                    rusqlite::types::ValueRef::Blob(b) => Some(format!("<BLOB {} bytes>", b.len())),
+                };
+                vals.push(v);
+            }
+            Ok(vals)
+        });
+        match rows_iter {
+            Ok(iter) => {
+                let mut out_rows = Vec::new();
+                let mut truncated = false;
+                for r in iter {
+                    match r {
+                        Ok(v) => {
+                            if let Some(cap) = max_rows {
+                                if out_rows.len() >= cap {
+                                    truncated = true;
+                                    break;
+                                }
+                            }
+                            out_rows.push(v);
+                        }
+                        Err(e) => {
+                            return QueryResult {
+                                columns: Vec::new(),
+                                rows: Vec::new(),
+                                affected_rows: None,
+                                status_message: format!("SQLite読取エラー: {e}"),
+                                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                                is_error: true,
+                                truncated: false,
+                            };
+                        }
+                    }
+                }
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let msg = if truncated {
+                    format!(
+                        "{} 件表示（上限 {} 件で打ち切り / {:.1} ms）",
+                        out_rows.len(),
+                        max_rows.unwrap_or(out_rows.len()),
+                        ms
+                    )
+                } else {
+                    format!("{} 件取得 ({:.1} ms)", out_rows.len(), ms)
+                };
+                QueryResult {
+                    columns: cols,
+                    rows: out_rows,
+                    affected_rows: None,
+                    status_message: msg,
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQLiteエラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    } else {
+        match conn.execute(sql, []) {
+            Ok(aff) => {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: Some(aff as u64),
+                    status_message: if aff > 0 {
+                        format!("{aff} 件反映 ({ms:.1} ms)")
+                    } else {
+                        format!("実行完了 ({ms:.1} ms)")
+                    },
+                    execution_time_ms: ms,
+                    is_error: false,
+                    truncated: false,
+                }
+            }
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQLiteエラー: {e}"),
+                execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
+                is_error: true,
+                truncated: false,
+            },
+        }
+    }
+}
+
+async fn fetch_mysql_schema(
+    pool: &MySqlPool,
+    configured_db: &str,
+) -> Result<(Vec<String>, String, Vec<TableMeta>), String> {
+    let sys: HashSet<&str> = ["information_schema", "performance_schema", "mysql", "sys"]
+        .into_iter()
+        .collect();
+    let mut schemas = Vec::new();
+    let db_res = execute_single_mysql(pool, "SHOW DATABASES;").await;
+    if !db_res.is_error {
+        for r in db_res.rows {
+            if let Some(Some(name)) = r.first() {
+                if !name.is_empty() && !sys.contains(name.to_lowercase().as_str()) {
+                    schemas.push(name.clone());
+                }
+            }
+        }
+    }
+    let active_schema = if !configured_db.trim().is_empty() {
+        configured_db.trim().to_string()
+    } else {
+        schemas.first().cloned().unwrap_or_default()
+    };
+    if !active_schema.is_empty() {
+        let esc = active_schema.replace('`', "``");
+        let use_sql = format!("USE `{esc}`;");
+        let _ = sqlx::Executor::execute(pool, use_sql.as_str()).await;
+    }
+
+    let where_clause = if !configured_db.trim().is_empty() {
+        let esc = configured_db.trim().replace('\'', "''");
+        format!("(TABLE_SCHEMA NOT IN ('information_schema','performance_schema','mysql','sys') OR TABLE_SCHEMA = '{esc}')")
+    } else {
+        "TABLE_SCHEMA NOT IN ('information_schema','performance_schema','mysql','sys')".to_string()
+    };
+
+    let t_res = execute_single_mysql(
+        pool,
+        &format!("SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES WHERE {where_clause} ORDER BY TABLE_SCHEMA, TABLE_NAME;"),
+    )
+    .await;
+    if t_res.is_error {
+        return Err(t_res.status_message);
+    }
+
+    let c_res = execute_single_mysql(
+        pool,
+        &format!("SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE {where_clause} ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION;"),
+    )
+    .await;
+
+    let fk_res = execute_single_mysql(
+        pool,
+        &format!("SELECT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE {where_clause} AND REFERENCED_TABLE_NAME IS NOT NULL;"),
+    )
+    .await;
+
+    let mut cols_map: HashMap<String, Vec<ColumnMeta>> = HashMap::new();
+    for r in c_res.rows {
+        let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
+        let tn = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
+        let cmt = r
+            .get(7)
+            .and_then(|x| x.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        cols_map.entry(format!("{sc}.{tn}")).or_default().push(ColumnMeta {
+            name: r.get(2).and_then(|x| x.clone()).unwrap_or_default(),
+            data_type: r
+                .get(3)
+                .and_then(|x| x.clone())
+                .unwrap_or_else(|| "varchar".to_string()),
+            is_nullable: r.get(4).and_then(|x| x.as_deref()).unwrap_or("YES") == "YES",
+            default_value: r.get(5).and_then(|x| x.clone()),
+            is_primary_key: r.get(6).and_then(|x| x.as_deref()).unwrap_or("") == "PRI",
+            logical_comment: cmt,
+        });
+    }
+
+    let mut fk_map: HashMap<String, Vec<ForeignKeyMeta>> = HashMap::new();
+    for r in fk_res.rows {
+        let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
+        let tn = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
+        fk_map
+            .entry(format!("{sc}.{tn}"))
+            .or_default()
+            .push(ForeignKeyMeta {
+                constraint_name: r.get(2).and_then(|x| x.clone()).unwrap_or_default(),
+                source_column: r.get(3).and_then(|x| x.clone()).unwrap_or_default(),
+                target_table: r.get(4).and_then(|x| x.clone()).unwrap_or_default(),
+                target_column: r.get(5).and_then(|x| x.clone()).unwrap_or_default(),
+            });
+    }
+
+    let mut tables = Vec::new();
+    for r in t_res.rows {
+        let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
+        let Some(tn) = r.get(1).and_then(|x| x.clone()) else {
+            continue;
+        };
+        let raw_type = r.get(2).and_then(|x| x.clone()).unwrap_or_default();
+        let tp = if raw_type.to_uppercase().contains("VIEW") {
+            "VIEW"
+        } else {
+            "TABLE"
+        };
+        let mut cmt = r
+            .get(3)
+            .and_then(|x| x.clone())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if tp == "VIEW" && cmt.eq_ignore_ascii_case("VIEW") {
+            cmt.clear();
+        }
+        if let Some(pos) = cmt.to_lowercase().find("; innodb free:") {
+            cmt = cmt[..pos].trim().to_string();
+        } else if cmt.to_lowercase().starts_with("innodb free:") {
+            cmt.clear();
+        }
+        let key = format!("{sc}.{tn}");
+        tables.push(TableMeta {
+            schema: sc,
+            name: tn,
+            table_type: tp.to_string(),
+            logical_comment: if cmt.is_empty() { None } else { Some(cmt) },
+            columns: cols_map.remove(&key).unwrap_or_default(),
+            foreign_keys: fk_map.remove(&key).unwrap_or_default(),
+        });
+    }
+
+    Ok((schemas, active_schema, tables))
+}
+
+async fn fetch_pg_schema(pool: &PgPool) -> Result<(Vec<String>, String, Vec<TableMeta>), String> {
+    let t_res = execute_single_pg(
+        pool,
+        "SELECT t.table_schema, t.table_name, t.table_type, obj_description(pgc.oid, 'pg_class') \
+         FROM information_schema.tables t \
+         LEFT JOIN pg_namespace nsp ON nsp.nspname = t.table_schema \
+         LEFT JOIN pg_class pgc ON pgc.relname = t.table_name AND pgc.relnamespace = nsp.oid \
+         WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema') \
+         ORDER BY t.table_schema, t.table_name;",
+    )
+    .await;
+    if t_res.is_error {
+        return Err(t_res.status_message);
+    }
+
+    let c_res = execute_single_pg(
+        pool,
+        "SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default, col_description(pgc.oid, c.ordinal_position) \
+         FROM information_schema.columns c \
+         LEFT JOIN pg_namespace nsp ON nsp.nspname = c.table_schema \
+         LEFT JOIN pg_class pgc ON pgc.relname = c.table_name AND pgc.relnamespace = nsp.oid \
+         WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema') \
+         ORDER BY c.table_schema, c.table_name, c.ordinal_position;",
+    )
+    .await;
+
+    let pk_res = execute_single_pg(
+        pool,
+        "SELECT tc.table_schema, tc.table_name, kcu.column_name \
+         FROM information_schema.table_constraints tc \
+         JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema \
+         WHERE tc.constraint_type = 'PRIMARY KEY';",
+    )
+    .await;
+
+    let mut pk_set = HashSet::new();
+    for r in pk_res.rows {
+        let s = r.get(0).and_then(|x| x.as_deref()).unwrap_or("");
+        let t = r.get(1).and_then(|x| x.as_deref()).unwrap_or("");
+        let c = r.get(2).and_then(|x| x.as_deref()).unwrap_or("");
+        pk_set.insert(format!("{s}.{t}.{c}"));
+    }
+
+    let mut cols_map: HashMap<String, Vec<ColumnMeta>> = HashMap::new();
+    for r in c_res.rows {
+        let s = r.get(0).and_then(|x| x.clone()).unwrap_or_else(|| "public".to_string());
+        let t = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
+        let c = r.get(2).and_then(|x| x.clone()).unwrap_or_default();
+        let pk = pk_set.contains(&format!("{s}.{t}.{c}"));
+        cols_map.entry(format!("{s}.{t}")).or_default().push(ColumnMeta {
+            name: c,
+            data_type: r.get(3).and_then(|x| x.clone()).unwrap_or_else(|| "text".to_string()),
+            is_nullable: r.get(4).and_then(|x| x.as_deref()).unwrap_or("YES") == "YES",
+            default_value: r.get(5).and_then(|x| x.clone()),
+            is_primary_key: pk,
+            logical_comment: r
+                .get(6)
+                .and_then(|x| x.clone())
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+        });
+    }
+
+    let mut schemas = Vec::new();
+    let mut seen = HashSet::new();
+    let mut tables = Vec::new();
+    for r in t_res.rows {
+        let s = r.get(0).and_then(|x| x.clone()).unwrap_or_else(|| "public".to_string());
+        let Some(t) = r.get(1).and_then(|x| x.clone()) else {
+            continue;
+        };
+        if seen.insert(s.clone()) {
+            schemas.push(s.clone());
+        }
+        let raw_type = r.get(2).and_then(|x| x.clone()).unwrap_or_default();
+        let tp = if raw_type.to_uppercase().contains("VIEW") {
+            "VIEW"
+        } else {
+            "TABLE"
+        };
+        let key = format!("{s}.{t}");
+        tables.push(TableMeta {
+            schema: s,
+            name: t,
+            table_type: tp.to_string(),
+            logical_comment: r
+                .get(3)
+                .and_then(|x| x.clone())
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            columns: cols_map.remove(&key).unwrap_or_default(),
+            foreign_keys: Vec::new(),
+        });
+    }
+    if schemas.is_empty() {
+        schemas.push("public".to_string());
+    }
+    Ok((schemas, "public".to_string(), tables))
+}
+
+fn fetch_sqlite_schema(conn: &SqliteConn) -> Result<(Vec<String>, String, Vec<TableMeta>), String> {
+    let t_res = execute_single_sqlite(
+        conn,
+        "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+        None,
+    );
+    if t_res.is_error {
+        return Err(t_res.status_message);
+    }
+    let mut tables = Vec::new();
+    for r in t_res.rows {
+        let Some(name) = r.get(0).and_then(|x| x.clone()) else {
+            continue;
+        };
+        let raw_type = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
+        let tp = if raw_type.eq_ignore_ascii_case("view") {
+            "VIEW"
+        } else {
+            "TABLE"
+        };
+        let esc = name.replace('"', "\"\"");
+        let col_res = execute_single_sqlite(conn, &format!("PRAGMA table_info(\"{esc}\");"), None);
+        let mut columns = Vec::new();
+        for cr in col_res.rows {
+            columns.push(ColumnMeta {
+                name: cr.get(1).and_then(|x| x.clone()).unwrap_or_default(),
+                data_type: cr.get(2).and_then(|x| x.clone()).unwrap_or_else(|| "TEXT".to_string()),
+                is_nullable: cr.get(3).and_then(|x| x.as_deref()).unwrap_or("0") == "0",
+                default_value: cr.get(4).and_then(|x| x.clone()),
+                is_primary_key: cr.get(5).and_then(|x| x.as_deref()).unwrap_or("0") != "0",
+                logical_comment: None,
+            });
+        }
+        let fk_res = execute_single_sqlite(conn, &format!("PRAGMA foreign_key_list(\"{esc}\");"), None);
+        let mut fks = Vec::new();
+        for fr in fk_res.rows {
+            fks.push(ForeignKeyMeta {
+                constraint_name: format!("fk_{}", fr.get(0).and_then(|x| x.as_deref()).unwrap_or("0")),
+                source_column: fr.get(3).and_then(|x| x.clone()).unwrap_or_default(),
+                target_table: fr.get(2).and_then(|x| x.clone()).unwrap_or_default(),
+                target_column: fr.get(4).and_then(|x| x.clone()).unwrap_or_default(),
+            });
+        }
+        tables.push(TableMeta {
+            schema: "main".to_string(),
+            name,
+            table_type: tp.to_string(),
+            logical_comment: None,
+            columns,
+            foreign_keys: fks,
+        });
+    }
+    Ok((vec!["main".to_string()], "main".to_string(), tables))
+}
+
+/// Standalone connection test that never mutates `AppState::sessions` and immediately closes the connection and any temporary SSH tunnel.
+pub async fn test_connection(profile: ConnectionProfile) -> Result<String, String> {
+    let start = Instant::now();
+    match profile.engine {
+        DbEngine::Sqlite => {
+            let path = if profile.sqlite_path.trim().is_empty() {
+                ":memory:".to_string()
+            } else {
+                profile.sqlite_path.trim().to_string()
+            };
+            let conn = if path == ":memory:" {
+                SqliteConn::open_in_memory().map_err(|e| format!("SQLite接続失敗: {e}"))?
+            } else {
+                SqliteConn::open(&path).map_err(|e| format!("SQLiteファイルを開けません: {e}"))?
+            };
+            let res = execute_single_sqlite(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%';",
+                None,
+            );
+            let cnt = res
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|c| c.as_deref())
+                .unwrap_or("0");
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            Ok(format!("接続成功 (SQLite / {cnt} テーブル確認 / {ms:.0} ms)"))
+        }
+        DbEngine::Mysql => {
+            let orig_host = profile.host.trim();
+            if orig_host.is_empty() {
+                return Err("ホスト / IP を入力してください。".to_string());
+            }
+            let orig_port = if profile.port == 0 { 3306 } else { profile.port };
+            let mut _tunnel: Option<SshTunnelGuard> = None;
+            let (effective_host, effective_port) = if profile.use_ssh_tunnel {
+                let g = SshTunnelGuard::start(
+                    &profile.ssh_host,
+                    profile.ssh_port,
+                    &profile.ssh_user,
+                    &profile.ssh_identity_file,
+                    orig_host,
+                    orig_port,
+                )?;
+                let lp = g.local_port;
+                _tunnel = Some(g);
+                ("127.0.0.1".to_string(), lp)
+            } else {
+                (orig_host.to_string(), orig_port)
+            };
+            let mut opts = MySqlConnectOptions::new()
+                .host(&effective_host)
+                .port(effective_port)
+                .username(&profile.username)
+                .password(&profile.password);
+            if !profile.database.trim().is_empty() {
+                opts = opts.database(profile.database.trim());
+            }
+            let mut conn = match tokio::time::timeout(
+                Duration::from_secs(12),
+                MySqlConnection::connect_with(&opts),
+            )
+            .await
+            {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => {
+                    let err_low = e.to_string().to_lowercase();
+                    let is_tls_err = err_low.contains("handshake")
+                        || err_low.contains("tls")
+                        || err_low.contains("ssl")
+                        || err_low.contains("alert")
+                        || err_low.contains("certificate")
+                        || err_low.contains("protocol");
+                    if is_tls_err {
+                        let plain_opts = opts.ssl_mode(MySqlSslMode::Disabled);
+                        tokio::time::timeout(
+                            Duration::from_secs(12),
+                            MySqlConnection::connect_with(&plain_opts),
+                        )
+                        .await
+                        .map_err(|_| "MySQL接続タイムアウト (12秒)".to_string())?
+                        .map_err(|e2| format!("MySQL接続エラー (TLS非使用リトライ後): {e2}"))?
+                    } else {
+                        return Err(format!("MySQL接続エラー: {e}"));
+                    }
+                }
+                Err(_) => return Err("MySQL接続タイムアウト (12秒)".to_string()),
+            };
+            let ver = execute_raw_mysql(&mut conn, "SELECT VERSION();", Some(1))
+                .await
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|c| c.clone())
+                .unwrap_or_else(|| "MySQL".to_string());
+            let _ = conn.close().await;
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            Ok(format!("接続成功 ({ver} / {ms:.0} ms)"))
+        }
+        DbEngine::Postgresql => {
+            let orig_host = profile.host.trim();
+            if orig_host.is_empty() {
+                return Err("ホスト / IP を入力してください。".to_string());
+            }
+            let orig_port = if profile.port == 0 { 5432 } else { profile.port };
+            let mut _tunnel: Option<SshTunnelGuard> = None;
+            let (effective_host, effective_port) = if profile.use_ssh_tunnel {
+                let g = SshTunnelGuard::start(
+                    &profile.ssh_host,
+                    profile.ssh_port,
+                    &profile.ssh_user,
+                    &profile.ssh_identity_file,
+                    orig_host,
+                    orig_port,
+                )?;
+                let lp = g.local_port;
+                _tunnel = Some(g);
+                ("127.0.0.1".to_string(), lp)
+            } else {
+                (orig_host.to_string(), orig_port)
+            };
+            let mut opts = PgConnectOptions::new()
+                .host(&effective_host)
+                .port(effective_port)
+                .username(&profile.username)
+                .password(&profile.password);
+            if !profile.database.trim().is_empty() {
+                opts = opts.database(profile.database.trim());
+            }
+            let mut conn = match tokio::time::timeout(
+                Duration::from_secs(12),
+                PgConnection::connect_with(&opts),
+            )
+            .await
+            {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => {
+                    let err_low = e.to_string().to_lowercase();
+                    let is_tls_err = err_low.contains("handshake")
+                        || err_low.contains("tls")
+                        || err_low.contains("ssl")
+                        || err_low.contains("alert")
+                        || err_low.contains("certificate");
+                    if is_tls_err {
+                        let plain_opts = opts.ssl_mode(PgSslMode::Disable);
+                        tokio::time::timeout(
+                            Duration::from_secs(12),
+                            PgConnection::connect_with(&plain_opts),
+                        )
+                        .await
+                        .map_err(|_| "PostgreSQL接続タイムアウト (12秒)".to_string())?
+                        .map_err(|e2| format!("PostgreSQL接続エラー (TLS非使用リトライ後): {e2}"))?
+                    } else {
+                        return Err(format!("PostgreSQL接続エラー: {e}"));
+                    }
+                }
+                Err(_) => return Err("PostgreSQL接続タイムアウト (12秒)".to_string()),
+            };
+            let ver = execute_raw_pg(&mut conn, "SHOW server_version;", Some(1))
+                .await
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|c| c.clone())
+                .unwrap_or_else(|| "PostgreSQL".to_string());
+            let _ = conn.close().await;
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            Ok(format!("接続成功 (PostgreSQL {ver} / {ms:.0} ms)"))
+        }
+    }
+}
+
+pub async fn connect_profile(
+    state: &AppState,
+    profile: ConnectionProfile,
+) -> Result<SchemaSnapshot, String> {
+    disconnect_profile(state, &profile.id).await;
+    let mut tunnel: Option<SshTunnelGuard> = None;
+    let effective_host;
+    let effective_port;
+
+    match profile.engine {
+        DbEngine::Sqlite => {
+            let path = if profile.sqlite_path.trim().is_empty() {
+                ":memory:".to_string()
+            } else {
+                profile.sqlite_path.trim().to_string()
+            };
+            let conn = if path == ":memory:" {
+                SqliteConn::open_in_memory().map_err(|e| format!("SQLite接続失敗: {e}"))?
+            } else {
+                SqliteConn::open(&path).map_err(|e| format!("SQLiteファイルを開けません: {e}"))?
+            };
+            if profile.is_read_only {
+                let _ = conn.execute("PRAGMA query_only = ON;", []);
+            }
+            let (schemas, active, tables) = fetch_sqlite_schema(&conn)?;
+            let (indexes, triggers) = fetch_sqlite_indexes_and_triggers(&conn);
+            let session = Arc::new(AsyncMutex::new(ActiveSession {
+                profile: profile.clone(),
+                driver: DriverHandle::Sqlite(StdMutex::new(conn)),
+                active_schema: active.clone(),
+                available_schemas: schemas.clone(),
+                mysql_opts: None,
+                pg_opts: None,
+                tab_mysql_conns: HashMap::new(),
+                tab_pg_conns: HashMap::new(),
+                _tunnel: None,
+            }));
+            state.sessions.lock().await.insert(profile.id.clone(), session);
+            return Ok(SchemaSnapshot {
+                profile_id: profile.id,
+                active_schema: active,
+                available_schemas: schemas,
+                tables,
+                indexes,
+                triggers,
+                is_read_only: profile.is_read_only,
+            });
+        }
+        DbEngine::Mysql => {
+            let orig_host = profile.host.trim();
+            if orig_host.is_empty() {
+                return Err("ホスト / IP を入力してください。".to_string());
+            }
+            let orig_port = if profile.port == 0 { 3306 } else { profile.port };
+            if profile.use_ssh_tunnel {
+                let g = SshTunnelGuard::start(
+                    &profile.ssh_host,
+                    profile.ssh_port,
+                    &profile.ssh_user,
+                    &profile.ssh_identity_file,
+                    orig_host,
+                    orig_port,
+                )?;
+                effective_host = "127.0.0.1".to_string();
+                effective_port = g.local_port;
+                tunnel = Some(g);
+            } else {
+                effective_host = orig_host.to_string();
+                effective_port = orig_port;
+            }
+            let mut opts = MySqlConnectOptions::new()
+                .host(&effective_host)
+                .port(effective_port)
+                .username(&profile.username)
+                .password(&profile.password);
+            if !profile.database.trim().is_empty() {
+                opts = opts.database(profile.database.trim());
+            }
+            let (pool, resolved_opts) = match MySqlPoolOptions::new()
+                .max_connections(1)
+                .acquire_timeout(Duration::from_secs(12))
+                .connect_with(opts.clone())
+                .await
+            {
+                Ok(p) => (p, opts),
+                Err(e) => {
+                    let err_low = e.to_string().to_lowercase();
+                    let is_tls_err = err_low.contains("handshake")
+                        || err_low.contains("tls")
+                        || err_low.contains("ssl")
+                        || err_low.contains("alert")
+                        || err_low.contains("certificate")
+                        || err_low.contains("protocol");
+                    if is_tls_err {
+                        let plain_opts = opts.ssl_mode(MySqlSslMode::Disabled);
+                        let p = MySqlPoolOptions::new()
+                            .max_connections(1)
+                            .acquire_timeout(Duration::from_secs(12))
+                            .connect_with(plain_opts.clone())
+                            .await
+                            .map_err(|e2| format!("MySQL接続エラー (TLS非使用リトライ後): {e2}"))?;
+                        (p, plain_opts)
+                    } else {
+                        return Err(format!("MySQL接続エラー: {e}"));
+                    }
+                }
+            };
+
+            let _ = sqlx::Executor::execute(&pool, "SET NAMES utf8mb4;").await;
+            if profile.is_read_only {
+                let _ = sqlx::Executor::execute(&pool, "SET SESSION TRANSACTION READ ONLY;").await;
+            }
+            let (schemas, active, tables) = fetch_mysql_schema(&pool, &profile.database).await?;
+            let (indexes, triggers) = fetch_mysql_indexes_and_triggers(&pool, &active).await;
+            let session = Arc::new(AsyncMutex::new(ActiveSession {
+                profile: profile.clone(),
+                driver: DriverHandle::Mysql(pool),
+                active_schema: active.clone(),
+                available_schemas: schemas.clone(),
+                mysql_opts: Some(resolved_opts),
+                pg_opts: None,
+                tab_mysql_conns: HashMap::new(),
+                tab_pg_conns: HashMap::new(),
+                _tunnel: tunnel,
+            }));
+            state.sessions.lock().await.insert(profile.id.clone(), session);
+            Ok(SchemaSnapshot {
+                profile_id: profile.id,
+                active_schema: active,
+                available_schemas: schemas,
+                tables,
+                indexes,
+                triggers,
+                is_read_only: profile.is_read_only,
+            })
+        }
+        DbEngine::Postgresql => {
+            let orig_host = profile.host.trim();
+            if orig_host.is_empty() {
+                return Err("ホスト / IP を入力してください。".to_string());
+            }
+            let orig_port = if profile.port == 0 { 5432 } else { profile.port };
+            if profile.use_ssh_tunnel {
+                let g = SshTunnelGuard::start(
+                    &profile.ssh_host,
+                    profile.ssh_port,
+                    &profile.ssh_user,
+                    &profile.ssh_identity_file,
+                    orig_host,
+                    orig_port,
+                )?;
+                effective_host = "127.0.0.1".to_string();
+                effective_port = g.local_port;
+                tunnel = Some(g);
+            } else {
+                effective_host = orig_host.to_string();
+                effective_port = orig_port;
+            }
+            let mut opts = PgConnectOptions::new()
+                .host(&effective_host)
+                .port(effective_port)
+                .username(&profile.username)
+                .password(&profile.password);
+            if !profile.database.trim().is_empty() {
+                opts = opts.database(profile.database.trim());
+            }
+            let (pool, resolved_opts) = match PgPoolOptions::new()
+                .max_connections(1)
+                .acquire_timeout(Duration::from_secs(12))
+                .connect_with(opts.clone())
+                .await
+            {
+                Ok(p) => (p, opts),
+                Err(e) => {
+                    let err_low = e.to_string().to_lowercase();
+                    let is_tls_err = err_low.contains("handshake")
+                        || err_low.contains("tls")
+                        || err_low.contains("ssl")
+                        || err_low.contains("alert")
+                        || err_low.contains("certificate");
+                    if is_tls_err {
+                        let plain_opts = opts.ssl_mode(PgSslMode::Disable);
+                        let p = PgPoolOptions::new()
+                            .max_connections(1)
+                            .acquire_timeout(Duration::from_secs(12))
+                            .connect_with(plain_opts.clone())
+                            .await
+                            .map_err(|e2| format!("PostgreSQL接続エラー (TLS非使用リトライ後): {e2}"))?;
+                        (p, plain_opts)
+                    } else {
+                        return Err(format!("PostgreSQL接続エラー: {e}"));
+                    }
+                }
+            };
+
+            if profile.is_read_only {
+                let _ = sqlx::Executor::execute(
+                    &pool,
+                    "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;",
+                )
+                .await;
+            }
+            let (schemas, active, tables) = fetch_pg_schema(&pool).await?;
+            let (indexes, triggers) = fetch_pg_indexes_and_triggers(&pool).await;
+            let session = Arc::new(AsyncMutex::new(ActiveSession {
+                profile: profile.clone(),
+                driver: DriverHandle::Postgres(pool),
+                active_schema: active.clone(),
+                available_schemas: schemas.clone(),
+                mysql_opts: None,
+                pg_opts: Some(resolved_opts),
+                tab_mysql_conns: HashMap::new(),
+                tab_pg_conns: HashMap::new(),
+                _tunnel: tunnel,
+            }));
+            state.sessions.lock().await.insert(profile.id.clone(), session);
+            Ok(SchemaSnapshot {
+                profile_id: profile.id,
+                active_schema: active,
+                available_schemas: schemas,
+                tables,
+                indexes,
+                triggers,
+                is_read_only: profile.is_read_only,
+            })
+        }
+    }
+}
+
+pub async fn close_tab_connection(state: &AppState, profile_id: &str, tab_id: &str) {
+    let arc = state.sessions.lock().await.get(profile_id).cloned();
+    if let Some(arc) = arc {
+        let (removed_mysql, removed_pg) = {
+            let mut sess = arc.lock().await;
+            (
+                sess.tab_mysql_conns.remove(tab_id),
+                sess.tab_pg_conns.remove(tab_id),
+            )
+        };
+        if let Some(m) = removed_mysql {
+            if let Ok(pinned) = Arc::try_unwrap(m) {
+                let _ = pinned.into_inner().conn.close().await;
+            }
+        }
+        if let Some(p) = removed_pg {
+            if let Ok(pinned) = Arc::try_unwrap(p) {
+                let _ = pinned.into_inner().conn.close().await;
+            }
+        }
+    }
+}
+
+pub async fn disconnect_profile(state: &AppState, profile_id: &str) {
+    let removed = state.sessions.lock().await.remove(profile_id);
+    if let Some(arc) = removed {
+        let mut sess = arc.lock().await;
+        // Cancel any in-flight SQL batch running on tabs belonging to this profile
+        let tab_ids: Vec<String> = sess
+            .tab_mysql_conns
+            .keys()
+            .chain(sess.tab_pg_conns.keys())
+            .cloned()
+            .collect();
+        if !tab_ids.is_empty() {
+            let cancels = state.sql_batch_cancels.lock().await;
+            for tid in &tab_ids {
+                if let Some(sig) = cancels.get(tid) {
+                    sig.trigger();
+                }
+            }
+        }
+        let mysql_conns: Vec<_> = sess.tab_mysql_conns.drain().map(|(_, v)| v).collect();
+        let pg_conns: Vec<_> = sess.tab_pg_conns.drain().map(|(_, v)| v).collect();
+        for m in mysql_conns {
+            if let Ok(pinned) = Arc::try_unwrap(m) {
+                let _ = pinned.into_inner().conn.close().await;
+            }
+        }
+        for p in pg_conns {
+            if let Ok(pinned) = Arc::try_unwrap(p) {
+                let _ = pinned.into_inner().conn.close().await;
+            }
+        }
+        match &sess.driver {
+            DriverHandle::Mysql(p) => p.close().await,
+            DriverHandle::Postgres(p) => p.close().await,
+            DriverHandle::Sqlite(_) => {}
+        }
+    }
+}
+
+pub async fn disconnect_all(state: &AppState) {
+    let ids: Vec<String> = state.sessions.lock().await.keys().cloned().collect();
+    for id in ids {
+        disconnect_profile(state, &id).await;
+    }
+}
+
+pub async fn refresh_schema(state: &AppState, profile_id: &str) -> Result<SchemaSnapshot, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let mut sess = arc.lock().await;
+    let (schemas, active, tables, indexes, triggers) = match &sess.driver {
+        DriverHandle::Mysql(p) => {
+            let (s, a, t) = fetch_mysql_schema(p, &sess.active_schema).await?;
+            let (ix, tr) = fetch_mysql_indexes_and_triggers(p, &a).await;
+            (s, a, t, ix, tr)
+        }
+        DriverHandle::Postgres(p) => {
+            let (s, a, t) = fetch_pg_schema(p).await?;
+            let (ix, tr) = fetch_pg_indexes_and_triggers(p).await;
+            (s, a, t, ix, tr)
+        }
+        DriverHandle::Sqlite(m) => {
+            let guard = m.lock().map_err(|e| e.to_string())?;
+            let (s, a, t) = fetch_sqlite_schema(&guard)?;
+            let (ix, tr) = fetch_sqlite_indexes_and_triggers(&guard);
+            (s, a, t, ix, tr)
+        }
+    };
+    sess.available_schemas = schemas.clone();
+    sess.active_schema = active.clone();
+    Ok(SchemaSnapshot {
+        profile_id: sess.profile.id.clone(),
+        active_schema: active,
+        available_schemas: schemas,
+        tables,
+        indexes,
+        triggers,
+        is_read_only: sess.profile.is_read_only,
+    })
+}
+
+async fn fetch_mysql_indexes_and_triggers(
+    pool: &MySqlPool,
+    active_schema: &str,
+) -> (Vec<IndexMeta>, Vec<TriggerMeta>) {
+    let mut indexes: Vec<IndexMeta> = Vec::new();
+    let mut triggers: Vec<TriggerMeta> = Vec::new();
+
+    let idx_sql = if active_schema.trim().is_empty() {
+        "SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') 
+         FROM information_schema.STATISTICS 
+         WHERE TABLE_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys') 
+         GROUP BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, NON_UNIQUE 
+         ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME"
+            .to_string()
+    } else {
+        format!(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') 
+             FROM information_schema.STATISTICS 
+             WHERE TABLE_SCHEMA = '{}' 
+             GROUP BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, NON_UNIQUE 
+             ORDER BY TABLE_NAME, INDEX_NAME",
+            active_schema.replace('\'', "''")
+        )
+    };
+    if let Ok(rows) = sqlx::query(&idx_sql).fetch_all(pool).await {
+        for r in rows {
+            let schema: String = r.try_get::<String, _>(0).unwrap_or_default();
+            let table_name: String = r.try_get::<String, _>(1).unwrap_or_default();
+            let name: String = r.try_get::<String, _>(2).unwrap_or_default();
+            let non_unique: i64 = r.try_get::<i64, _>(3).unwrap_or(1);
+            let cols_str: String = r.try_get::<String, _>(4).unwrap_or_default();
+            let columns: Vec<String> = cols_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let is_unique = non_unique == 0;
+            let ddl = format!(
+                "CREATE {}INDEX `{}` ON `{}`.`{}` ({});",
+                if is_unique { "UNIQUE " } else { "" },
+                name,
+                schema,
+                table_name,
+                columns.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+            );
+            indexes.push(IndexMeta {
+                schema,
+                table_name,
+                name,
+                columns,
+                is_unique,
+                ddl,
+            });
+        }
+    }
+
+    let trg_sql = if active_schema.trim().is_empty() {
+        "SELECT TRIGGER_SCHEMA, EVENT_OBJECT_TABLE, TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT 
+         FROM information_schema.TRIGGERS 
+         WHERE TRIGGER_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys') 
+         ORDER BY TRIGGER_SCHEMA, EVENT_OBJECT_TABLE, TRIGGER_NAME"
+            .to_string()
+    } else {
+        format!(
+            "SELECT TRIGGER_SCHEMA, EVENT_OBJECT_TABLE, TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT 
+             FROM information_schema.TRIGGERS 
+             WHERE TRIGGER_SCHEMA = '{}' 
+             ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME",
+            active_schema.replace('\'', "''")
+        )
+    };
+    if let Ok(rows) = sqlx::query(&trg_sql).fetch_all(pool).await {
+        for r in rows {
+            let schema: String = r.try_get::<String, _>(0).unwrap_or_default();
+            let table_name: String = r.try_get::<String, _>(1).unwrap_or_default();
+            let name: String = r.try_get::<String, _>(2).unwrap_or_default();
+            let timing: String = r.try_get::<String, _>(3).unwrap_or_default();
+            let event: String = r.try_get::<String, _>(4).unwrap_or_default();
+            let body: String = r.try_get::<String, _>(5).unwrap_or_default();
+            let ddl = format!(
+                "CREATE TRIGGER `{}` {} {} ON `{}` FOR EACH ROW\n{};",
+                name, timing, event, table_name, body
+            );
+            triggers.push(TriggerMeta {
+                schema,
+                table_name,
+                name,
+                timing,
+                event,
+                ddl,
+            });
+        }
+    }
+
+    (indexes, triggers)
+}
+
+async fn fetch_pg_indexes_and_triggers(pool: &PgPool) -> (Vec<IndexMeta>, Vec<TriggerMeta>) {
+    let mut indexes: Vec<IndexMeta> = Vec::new();
+    let mut triggers: Vec<TriggerMeta> = Vec::new();
+
+    let idx_sql = "SELECT schemaname, tablename, indexname, indexdef 
+                   FROM pg_indexes 
+                   WHERE schemaname NOT IN ('pg_catalog','information_schema') 
+                   ORDER BY schemaname, tablename, indexname";
+    if let Ok(rows) = sqlx::query(idx_sql).fetch_all(pool).await {
+        for r in rows {
+            let schema: String = r.try_get::<String, _>(0).unwrap_or_default();
+            let table_name: String = r.try_get::<String, _>(1).unwrap_or_default();
+            let name: String = r.try_get::<String, _>(2).unwrap_or_default();
+            let ddl: String = r.try_get::<String, _>(3).unwrap_or_default();
+            let is_unique = ddl.to_uppercase().contains("UNIQUE INDEX");
+            let cols = ddl
+                .rfind('(')
+                .and_then(|s| ddl[s + 1..].find(')').map(|e| ddl[s + 1..s + 1 + e].to_string()))
+                .unwrap_or_default()
+                .split(',')
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            indexes.push(IndexMeta {
+                schema,
+                table_name,
+                name,
+                columns: cols,
+                is_unique,
+                ddl,
+            });
+        }
+    }
+
+    let trg_sql = "SELECT trigger_schema, event_object_table, trigger_name, action_timing, event_manipulation, action_statement 
+                   FROM information_schema.triggers 
+                   WHERE trigger_schema NOT IN ('pg_catalog','information_schema') 
+                   ORDER BY trigger_schema, event_object_table, trigger_name";
+    if let Ok(rows) = sqlx::query(trg_sql).fetch_all(pool).await {
+        for r in rows {
+            let schema: String = r.try_get::<String, _>(0).unwrap_or_default();
+            let table_name: String = r.try_get::<String, _>(1).unwrap_or_default();
+            let name: String = r.try_get::<String, _>(2).unwrap_or_default();
+            let timing: String = r.try_get::<String, _>(3).unwrap_or_default();
+            let event: String = r.try_get::<String, _>(4).unwrap_or_default();
+            let stmt: String = r.try_get::<String, _>(5).unwrap_or_default();
+            let ddl = format!(
+                "CREATE TRIGGER {} {} {} ON {}.{} {};",
+                name, timing, event, schema, table_name, stmt
+            );
+            triggers.push(TriggerMeta {
+                schema,
+                table_name,
+                name,
+                timing,
+                event,
+                ddl,
+            });
+        }
+    }
+
+    (indexes, triggers)
+}
+
+fn fetch_sqlite_indexes_and_triggers(conn: &SqliteConn) -> (Vec<IndexMeta>, Vec<TriggerMeta>) {
+    let mut indexes: Vec<IndexMeta> = Vec::new();
+    let mut triggers: Vec<TriggerMeta> = Vec::new();
+
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT name, tbl_name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' ORDER BY tbl_name, name",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for item in rows.flatten() {
+                let (name, table_name, ddl) = item;
+                let is_unique = ddl.to_uppercase().contains("UNIQUE");
+                let mut cols: Vec<String> = Vec::new();
+                if let Ok(mut info) = conn.prepare(&format!("PRAGMA index_info('{}')", name.replace('\'', "''"))) {
+                    if let Ok(c_rows) = info.query_map([], |cr| cr.get::<_, String>(2)) {
+                        for c in c_rows.flatten() {
+                            cols.push(c);
+                        }
+                    }
+                }
+                indexes.push(IndexMeta {
+                    schema: "main".to_string(),
+                    table_name,
+                    name,
+                    columns: cols,
+                    is_unique,
+                    ddl,
+                });
+            }
+        }
+    }
+
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT name, tbl_name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger' ORDER BY tbl_name, name",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for item in rows.flatten() {
+                let (name, table_name, ddl) = item;
+                let up = ddl.to_uppercase();
+                let timing = if up.contains("BEFORE") {
+                    "BEFORE"
+                } else if up.contains("INSTEAD OF") {
+                    "INSTEAD OF"
+                } else {
+                    "AFTER"
+                }
+                .to_string();
+                let event = if up.contains("DELETE") {
+                    "DELETE"
+                } else if up.contains("UPDATE") {
+                    "UPDATE"
+                } else {
+                    "INSERT"
+                }
+                .to_string();
+                triggers.push(TriggerMeta {
+                    schema: "main".to_string(),
+                    table_name,
+                    name,
+                    timing,
+                    event,
+                    ddl,
+                });
+            }
+        }
+    }
+
+    (indexes, triggers)
+}
+
+pub async fn switch_schema(
+    state: &AppState,
+    profile_id: &str,
+    schema_name: &str,
+) -> Result<String, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let (mysql_tabs, pg_tabs) = {
+        let mut sess = arc.lock().await;
+        match &sess.driver {
+            DriverHandle::Mysql(p) => {
+                let esc = schema_name.replace('`', "``");
+                let use_sql = format!("USE `{esc}`;");
+                sqlx::Executor::execute(p, use_sql.as_str())
+                    .await
+                    .map_err(|e| format!("スキーマ切替エラー: {e}"))?;
+            }
+            DriverHandle::Postgres(p) => {
+                let esc = schema_name.replace('"', "\"\"");
+                let sp_sql = format!("SET search_path TO \"{esc}\";");
+                sqlx::Executor::execute(p, sp_sql.as_str())
+                    .await
+                    .map_err(|e| format!("スキーマ切替エラー: {e}"))?;
+            }
+            DriverHandle::Sqlite(_) => {}
+        }
+        sess.active_schema = schema_name.to_string();
+        (
+            sess.tab_mysql_conns.values().cloned().collect::<Vec<_>>(),
+            sess.tab_pg_conns.values().cloned().collect::<Vec<_>>(),
+        )
+    };
+    if !mysql_tabs.is_empty() {
+        let esc = schema_name.replace('`', "``");
+        let use_sql = format!("USE `{esc}`;");
+        for m_arc in mysql_tabs {
+            if let Ok(mut guard) = tokio::time::timeout(Duration::from_secs(2), m_arc.lock()).await
+            {
+                let _ = sqlx::Executor::execute(&mut guard.conn, use_sql.as_str()).await;
+            }
+        }
+    }
+    if !pg_tabs.is_empty() {
+        let esc = schema_name.replace('"', "\"\"");
+        let sp_sql = format!("SET search_path TO \"{esc}\";");
+        for p_arc in pg_tabs {
+            if let Ok(mut guard) = tokio::time::timeout(Duration::from_secs(2), p_arc.lock()).await
+            {
+                let _ = sqlx::Executor::execute(&mut guard.conn, sp_sql.as_str()).await;
+            }
+        }
+    }
+    Ok(schema_name.to_string())
+}
+
+pub async fn set_session_read_only(
+    state: &AppState,
+    profile_id: &str,
+    is_read_only: bool,
+) -> Result<bool, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let (mysql_tabs, pg_tabs) = {
+        let sess = arc.lock().await;
+        (
+            sess.tab_mysql_conns.values().cloned().collect::<Vec<_>>(),
+            sess.tab_pg_conns.values().cloned().collect::<Vec<_>>(),
+        )
+    };
+    if !mysql_tabs.is_empty() {
+        let stmt = if is_read_only {
+            "SET SESSION TRANSACTION READ ONLY;"
+        } else {
+            "SET SESSION TRANSACTION READ WRITE;"
+        };
+        for m_arc in &mysql_tabs {
+            let mut guard = tokio::time::timeout(Duration::from_secs(2), m_arc.lock())
+                .await
+                .map_err(|_| "SQL実行中のタブがあるため保護ロックを切り替えられません。完了後に再度お試しください。".to_string())?;
+            if let Err(e) = sqlx::Executor::execute(&mut guard.conn, stmt).await {
+                let msg = e.to_string();
+                if msg.contains("1568") || msg.to_lowercase().contains("transaction in progress") {
+                    return Err("トランザクション進行中のタブがあるため保護ロックを切り替えられません。COMMIT または ROLLBACK してから再度お試しください。".to_string());
+                }
+                return Err(format!("保護ロック切替エラー (MySQL): {msg}"));
+            }
+        }
+    }
+    if !pg_tabs.is_empty() {
+        let stmt = if is_read_only {
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;"
+        } else {
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;"
+        };
+        for p_arc in &pg_tabs {
+            let mut guard = tokio::time::timeout(Duration::from_secs(2), p_arc.lock())
+                .await
+                .map_err(|_| "SQL実行中のタブがあるため保護ロックを切り替えられません。完了後に再度お試しください。".to_string())?;
+            if let Err(e) = sqlx::Executor::execute(&mut guard.conn, stmt).await {
+                return Err(format!("保護ロック切替エラー (PostgreSQL): {e}"));
+            }
+        }
+    }
+
+    let mut sess = arc.lock().await;
+    match &sess.driver {
+        DriverHandle::Mysql(p) => {
+            let stmt = if is_read_only {
+                "SET SESSION TRANSACTION READ ONLY;"
+            } else {
+                "SET SESSION TRANSACTION READ WRITE;"
+            };
+            sqlx::Executor::execute(p, stmt)
+                .await
+                .map_err(|e| format!("保護ロック切替エラー (MySQL): {e}"))?;
+        }
+        DriverHandle::Postgres(p) => {
+            let stmt = if is_read_only {
+                "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;"
+            } else {
+                "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;"
+            };
+            sqlx::Executor::execute(p, stmt)
+                .await
+                .map_err(|e| format!("保護ロック切替エラー (PostgreSQL): {e}"))?;
+        }
+        DriverHandle::Sqlite(m) => {
+            let guard = m.lock().map_err(|e| format!("SQLiteロックエラー: {e}"))?;
+            let stmt = if is_read_only {
+                "PRAGMA query_only = ON;"
+            } else {
+                "PRAGMA query_only = OFF;"
+            };
+            guard
+                .execute(stmt, [])
+                .map_err(|e| format!("保護ロック切替エラー (SQLite): {e}"))?;
+        }
+    }
+    sess.profile.is_read_only = is_read_only;
+    Ok(is_read_only)
+}
+
+pub async fn fetch_table_ddl(
+    state: &AppState,
+    profile_id: &str,
+    schema: &str,
+    table_name: &str,
+) -> Result<String, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let sess = arc.lock().await;
+    match &sess.driver {
+        DriverHandle::Mysql(p) => {
+            let q = if schema.is_empty() {
+                format!("SHOW CREATE TABLE `{}`;", table_name.replace('`', "``"))
+            } else {
+                format!(
+                    "SHOW CREATE TABLE `{}`.`{}`;",
+                    schema.replace('`', "``"),
+                    table_name.replace('`', "``")
+                )
+            };
+            let res = execute_single_mysql(p, &q).await;
+            if let Some(row) = res.rows.first() {
+                if let Some(Some(ddl)) = row.get(1) {
+                    return Ok(ddl.clone());
+                }
+            }
+            Ok(format!("-- DDLを取得できませんでした: {schema}.{table_name}"))
+        }
+        DriverHandle::Sqlite(m) => {
+            let guard = m.lock().map_err(|e| e.to_string())?;
+            let esc = table_name.replace('\'', "''");
+            let res = execute_single_sqlite(
+                &guard,
+                &format!("SELECT sql FROM sqlite_master WHERE name = '{esc}' LIMIT 1;"),
+                None,
+            );
+            if let Some(row) = res.rows.first() {
+                if let Some(Some(ddl)) = row.first() {
+                    return Ok(ddl.clone());
+                }
+            }
+            Ok(format!("-- DDLなし: {table_name}"))
+        }
+        DriverHandle::Postgres(p) => Ok(build_pg_table_ddl(p, schema, table_name).await),
+    }
+}
+
+async fn build_pg_table_ddl(pool: &PgPool, schema: &str, table_name: &str) -> String {
+    let sc = if schema.trim().is_empty() { "public" } else { schema.trim() };
+    let esc_sc = sc.replace('\'', "''");
+    let esc_tn = table_name.replace('\'', "''");
+    let q_ident = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let fq = format!("{}.{}", q_ident(sc), q_ident(table_name));
+
+    let col_res = execute_single_pg(
+        pool,
+        &format!(
+            "SELECT column_name, udt_name, character_maximum_length, numeric_precision, numeric_scale, is_nullable, column_default \
+             FROM information_schema.columns \
+             WHERE table_schema = '{esc_sc}' AND table_name = '{esc_tn}' \
+             ORDER BY ordinal_position;"
+        ),
+    )
+    .await;
+    if col_res.is_error || col_res.rows.is_empty() {
+        return format!("-- DDLを取得できませんでした: {sc}.{table_name}");
+    }
+
+    let pk_res = execute_single_pg(
+        pool,
+        &format!(
+            "SELECT kcu.column_name \
+             FROM information_schema.table_constraints tc \
+             JOIN information_schema.key_column_usage kcu \
+               ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema \
+             WHERE tc.constraint_type = 'PRIMARY KEY' \
+               AND tc.table_schema = '{esc_sc}' AND tc.table_name = '{esc_tn}' \
+             ORDER BY kcu.ordinal_position;"
+        ),
+    )
+    .await;
+    let pk_cols: Vec<String> = pk_res
+        .rows
+        .iter()
+        .filter_map(|r| r.first().and_then(|c| c.clone()))
+        .collect();
+
+    let mut defs: Vec<String> = Vec::new();
+    for r in &col_res.rows {
+        let col_name = r.get(0).and_then(|x| x.as_deref()).unwrap_or("");
+        let udt = r.get(1).and_then(|x| x.as_deref()).unwrap_or("text");
+        let char_len = r.get(2).and_then(|x| x.as_deref());
+        let num_prec = r.get(3).and_then(|x| x.as_deref());
+        let num_scale = r.get(4).and_then(|x| x.as_deref());
+        let nullable = r.get(5).and_then(|x| x.as_deref()).unwrap_or("YES") == "YES";
+        let default_val = r.get(6).and_then(|x| x.as_deref());
+
+        let mut dtype = match udt {
+            "int2" => "smallint".to_string(),
+            "int4" => "integer".to_string(),
+            "int8" => "bigint".to_string(),
+            "float4" => "real".to_string(),
+            "float8" => "double precision".to_string(),
+            "bool" => "boolean".to_string(),
+            "varchar" => match char_len {
+                Some(l) => format!("varchar({l})"),
+                None => "varchar".to_string(),
+            },
+            "bpchar" => match char_len {
+                Some(l) => format!("char({l})"),
+                None => "char".to_string(),
+            },
+            "numeric" => match (num_prec, num_scale) {
+                (Some(p), Some(s)) => format!("numeric({p},{s})"),
+                (Some(p), None) => format!("numeric({p})"),
+                _ => "numeric".to_string(),
+            },
+            other => other.to_string(),
+        };
+        if !nullable {
+            dtype.push_str(" NOT NULL");
+        }
+        if let Some(def) = default_val {
+            if !def.trim().is_empty() {
+                dtype.push_str(&format!(" DEFAULT {def}"));
+            }
+        }
+        defs.push(format!("    {} {}", q_ident(col_name), dtype));
+    }
+    if !pk_cols.is_empty() {
+        let pk_list = pk_cols.iter().map(|c| q_ident(c)).collect::<Vec<_>>().join(", ");
+        defs.push(format!("    PRIMARY KEY ({pk_list})"));
+    }
+    format!("CREATE TABLE {fq} (\n{}\n);", defs.join(",\n"))
+}
+
+async fn open_fresh_tab_mysql_conn(
+    opts: &MySqlConnectOptions,
+    active_schema: &str,
+    is_ro: bool,
+) -> Result<MySqlConnection, String> {
+    let mut conn = MySqlConnection::connect_with(opts)
+        .await
+        .map_err(|e| format!("接続が切断されました (MySQL再接続失敗): {e}"))?;
+    let _ = sqlx::Executor::execute(&mut conn, "SET NAMES utf8mb4;").await;
+    if !active_schema.trim().is_empty() {
+        let esc = active_schema.replace('`', "``");
+        let use_sql = format!("USE `{esc}`;");
+        let _ = sqlx::Executor::execute(&mut conn, use_sql.as_str()).await;
+    }
+    if is_ro {
+        let _ = sqlx::Executor::execute(&mut conn, "SET SESSION TRANSACTION READ ONLY;").await;
+    }
+    Ok(conn)
+}
+
+async fn get_or_open_tab_mysql(
+    sess_arc: &Arc<AsyncMutex<ActiveSession>>,
+    tab_id: &str,
+) -> Result<Arc<AsyncMutex<PinnedMysqlConn>>, String> {
+    let (existing, opts, active_schema, is_ro) = {
+        let sess = sess_arc.lock().await;
+        (
+            sess.tab_mysql_conns.get(tab_id).cloned(),
+            sess.mysql_opts.clone(),
+            sess.active_schema.clone(),
+            sess.profile.is_read_only,
+        )
+    };
+    let opts = opts.ok_or_else(|| "MySQL接続設定が見つかりません。".to_string())?;
+    if let Some(conn_arc) = existing {
+        let mut guard = conn_arc.lock().await;
+        let alive = tokio::time::timeout(Duration::from_secs(3), guard.conn.ping())
+            .await
+            .map(|r| r.is_ok())
+            .unwrap_or(false);
+        if alive {
+            drop(guard);
+            return Ok(conn_arc);
+        }
+        // Connection dropped while idle: transparently re-open on the same tab
+        let fresh = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+        guard.conn = fresh;
+        guard.in_transaction = false;
+        drop(guard);
+        return Ok(conn_arc);
+    }
+    let conn = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+    let conn_arc = Arc::new(AsyncMutex::new(PinnedMysqlConn {
+        conn,
+        in_transaction: false,
+    }));
+    sess_arc
+        .lock()
+        .await
+        .tab_mysql_conns
+        .insert(tab_id.to_string(), conn_arc.clone());
+    Ok(conn_arc)
+}
+
+async fn open_fresh_tab_pg_conn(
+    opts: &PgConnectOptions,
+    active_schema: &str,
+    is_ro: bool,
+) -> Result<PgConnection, String> {
+    let mut conn = PgConnection::connect_with(opts)
+        .await
+        .map_err(|e| format!("接続が切断されました (PostgreSQL再接続失敗): {e}"))?;
+    if !active_schema.trim().is_empty() {
+        let esc = active_schema.replace('"', "\"\"");
+        let sp_sql = format!("SET search_path TO \"{esc}\";");
+        let _ = sqlx::Executor::execute(&mut conn, sp_sql.as_str()).await;
+    }
+    if is_ro {
+        let _ = sqlx::Executor::execute(
+            &mut conn,
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;",
+        )
+        .await;
+    }
+    Ok(conn)
+}
+
+async fn get_or_open_tab_pg(
+    sess_arc: &Arc<AsyncMutex<ActiveSession>>,
+    tab_id: &str,
+) -> Result<Arc<AsyncMutex<PinnedPgConn>>, String> {
+    let (existing, opts, active_schema, is_ro) = {
+        let sess = sess_arc.lock().await;
+        (
+            sess.tab_pg_conns.get(tab_id).cloned(),
+            sess.pg_opts.clone(),
+            sess.active_schema.clone(),
+            sess.profile.is_read_only,
+        )
+    };
+    let opts = opts.ok_or_else(|| "PostgreSQL接続設定が見つかりません。".to_string())?;
+    if let Some(conn_arc) = existing {
+        let mut guard = conn_arc.lock().await;
+        let alive = tokio::time::timeout(Duration::from_secs(3), guard.conn.ping())
+            .await
+            .map(|r| r.is_ok())
+            .unwrap_or(false);
+        if alive {
+            drop(guard);
+            return Ok(conn_arc);
+        }
+        let fresh = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+        guard.conn = fresh;
+        guard.in_transaction = false;
+        drop(guard);
+        return Ok(conn_arc);
+    }
+    let conn = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+    let conn_arc = Arc::new(AsyncMutex::new(PinnedPgConn {
+        conn,
+        in_transaction: false,
+    }));
+    sess_arc
+        .lock()
+        .await
+        .tab_pg_conns
+        .insert(tab_id.to_string(), conn_arc.clone());
+    Ok(conn_arc)
+}
+
+/// Authoritatively probe whether a MySQL / MariaDB connection currently has an active transaction.
+/// - MySQL 8.0 / 8.4+: `performance_schema.events_transactions_current` with `PS_CURRENT_THREAD_ID()`.
+/// - MariaDB fallback: `SELECT @@in_transaction;`.
+/// - Returns `None` (unknown) if both probes error so we never falsely report closed.
+async fn probe_mysql_transaction_state(conn: &mut MySqlConnection) -> Option<bool> {
+    if let Ok(rows) = sqlx::Executor::fetch_all(
+        &mut *conn,
+        "SELECT COUNT(*) FROM performance_schema.events_transactions_current WHERE THREAD_ID = PS_CURRENT_THREAD_ID() AND STATE = 'ACTIVE';",
+    )
+    .await
+    {
+        if let Some(row) = rows.first() {
+            if let Some(val) = mysql_cell_to_string(row, 0) {
+                if let Ok(cnt) = val.trim().parse::<i64>() {
+                    return Some(cnt > 0);
+                }
+            }
+        }
+    }
+    if let Ok(rows) = sqlx::Executor::fetch_all(&mut *conn, "SELECT @@in_transaction;").await {
+        if let Some(row) = rows.first() {
+            if let Some(val) = mysql_cell_to_string(row, 0) {
+                let t = val.trim();
+                if t == "1" || t.eq_ignore_ascii_case("true") {
+                    return Some(true);
+                }
+                if t == "0" || t.eq_ignore_ascii_case("false") {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn probe_pg_transaction_state(
+    conn: &mut PgConnection,
+    heuristic_in_tx: bool,
+) -> Option<bool> {
+    match sqlx::Executor::fetch_all(&mut *conn, "SELECT txid_current_if_assigned() IS NOT NULL;").await {
+        Ok(rows) => {
+            if let Some(row) = rows.first() {
+                if let Some(val) = pg_cell_to_string(row, 0) {
+                    if val.eq_ignore_ascii_case("true") {
+                        return Some(true);
+                    }
+                    if val.eq_ignore_ascii_case("false") {
+                        return Some(heuristic_in_tx);
+                    }
+                }
+            }
+            Some(heuristic_in_tx)
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("25P02") || msg.to_lowercase().contains("current transaction is aborted") {
+                Some(true)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+pub async fn execute_sql_batch(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: &str,
+    tab_id: &str,
+    full_text: &str,
+    selected_start: Option<usize>,
+    selected_end: Option<usize>,
+    mode: &str,
+    stop_on_error: bool,
+    rollback_on_error: bool,
+) -> Result<BatchExecutionResponse, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。接続先を選んでから実行してください。".to_string())?;
+
+    let (profile_name, engine, is_read_only) = {
+        let sess = arc.lock().await;
+        (
+            sess.profile.name.clone(),
+            sess.profile.engine.clone(),
+            sess.profile.is_read_only,
+        )
+    };
+
+    let chars: Vec<char> = full_text.chars().collect();
+    let spans: Vec<StatementSpan> = if let (Some(s), Some(e)) = (selected_start, selected_end) {
+        if e > s && e <= chars.len() {
+            let sel_str: String = chars[s..e].iter().collect();
+            if mode == "procedure" {
+                vec![StatementSpan {
+                    statement: sel_str.trim().to_string(),
+                    start_char: s,
+                    end_char: e,
+                }]
+            } else {
+                split_statements_with_spans_for_engine(&sel_str, &engine)
+                    .into_iter()
+                    .map(|sp| StatementSpan {
+                        statement: sp.statement,
+                        start_char: s + sp.start_char,
+                        end_char: s + sp.end_char,
+                    })
+                    .collect()
+            }
+        } else {
+            resolve_spans_for_mode(full_text, selected_start.unwrap_or(0), mode, &engine)
+        }
+    } else {
+        resolve_spans_for_mode(full_text, selected_start.unwrap_or(0), mode, &engine)
+    };
+
+    if spans.is_empty() {
+        return Err("実行対象のSQL文がありません。".to_string());
+    }
+
+    let cancel_sig = Arc::new(SqlCancelSignal::new());
+    state
+        .sql_batch_cancels
+        .lock()
+        .await
+        .insert(tab_id.to_string(), cancel_sig.clone());
+
+    let total_count = spans.len();
+    let mut items = Vec::with_capacity(total_count);
+    let mut completed_logs: Vec<String> = Vec::new();
+    let mut total_ms = 0.0;
+    let mut first_error: Option<SqlErrorLocation> = None;
+    let mut stopped_at_index: Option<usize> = None;
+    let mut in_transaction = false;
+    let mut transaction_state = "closed".to_string();
+    let mut auto_rolled_back = false;
+    let mut aborted = false;
+    let mut dropped_pinned_on_cancel = false;
+
+    // Acquire tab-pinned connection for MySQL / PostgreSQL so temporary tables, @vars, autocommit, and transactions persist across runs
+    let pinned_mysql = if engine == DbEngine::Mysql {
+        Some(get_or_open_tab_mysql(&arc, tab_id).await?)
+    } else {
+        None
+    };
+    let pinned_pg = if engine == DbEngine::Postgresql {
+        Some(get_or_open_tab_pg(&arc, tab_id).await?)
+    } else {
+        None
+    };
+
+    for (idx, span) in spans.iter().enumerate() {
+        if cancel_sig.is_cancelled() {
+            aborted = true;
+            stopped_at_index = Some(idx + 1);
+            completed_logs.push(format!(
+                "[中断] #{} / {} 文目の実行前にユーザー操作で中断しました。\n",
+                idx + 1,
+                total_count
+            ));
+            break;
+        }
+
+        let preview = sql_command_preview(&span.statement, 96);
+        let _ = app.emit(
+            "sql-progress",
+            SqlProgressEvent {
+                tab_id: tab_id.to_string(),
+                current_index: idx,
+                total_count,
+                preview: preview.clone(),
+                completed_logs: completed_logs.clone(),
+                done: false,
+            },
+        );
+
+        let ro_err = if is_read_only {
+            validate_read_only_sql_for_engine(&span.statement, &engine).err()
+        } else {
+            None
+        };
+
+        let res_opt: Option<QueryResult> = if let Some(msg) = ro_err {
+            Some(QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: msg,
+                execution_time_ms: 0.0,
+                is_error: true,
+                truncated: false,
+            })
+        } else if let Some(ref m_arc) = pinned_mysql {
+            let mut guard = m_arc.lock().await;
+            let fut = execute_raw_mysql(&mut guard.conn, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+            tokio::select! {
+                r = fut => {
+                    if !r.is_error {
+                        update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                    }
+                    in_transaction = guard.in_transaction;
+                    Some(r)
+                }
+                _ = cancel_sig.notify.notified() => {
+                    None
+                }
+            }
+        } else if let Some(ref p_arc) = pinned_pg {
+            let mut guard = p_arc.lock().await;
+            let fut = execute_raw_pg(&mut guard.conn, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+            tokio::select! {
+                r = fut => {
+                    if !r.is_error {
+                        update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                    }
+                    in_transaction = guard.in_transaction;
+                    Some(r)
+                }
+                _ = cancel_sig.notify.notified() => {
+                    None
+                }
+            }
+        } else {
+            let sess = arc.lock().await;
+            let r = match &sess.driver {
+                DriverHandle::Sqlite(ref m) => match m.lock() {
+                    Ok(g) => {
+                        let qr = execute_single_sqlite(&g, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+                        in_transaction = !g.is_autocommit();
+                        qr
+                    }
+                    Err(e) => QueryResult {
+                        columns: Vec::new(),
+                        rows: Vec::new(),
+                        affected_rows: None,
+                        status_message: format!("SQLiteロックエラー: {e}"),
+                        execution_time_ms: 0.0,
+                        is_error: true,
+                        truncated: false,
+                    },
+                },
+                _ => run_driver_sql(&sess.driver, &span.statement).await,
+            };
+            Some(r)
+        };
+
+        let Some(res) = res_opt else {
+            // Cancelled mid-query: drop the wedged pinned connection so the next query reconnects cleanly
+            aborted = true;
+            stopped_at_index = Some(idx + 1);
+            dropped_pinned_on_cancel = true;
+            {
+                let mut sess = arc.lock().await;
+                sess.tab_mysql_conns.remove(tab_id);
+                sess.tab_pg_conns.remove(tab_id);
+            }
+            in_transaction = false;
+            transaction_state = "closed".to_string();
+            completed_logs.push(format!(
+                "[中断] #{} / {} 文目の実行中にキャンセルされたためタブ接続をリセットしました。\n",
+                idx + 1,
+                total_count
+            ));
+            items.push(BatchStatementItem {
+                sql: span.statement.clone(),
+                preview,
+                result: QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: None,
+                    status_message: "ユーザー操作により実行を中断しました（タブ接続をリセット済み）".to_string(),
+                    execution_time_ms: 0.0,
+                    is_error: true,
+                    truncated: false,
+                },
+            });
+            break;
+        };
+
+        total_ms += res.execution_time_ms;
+        completed_logs.push(format!(
+            "[SQL #{}/{}] {}\n  -> {}\n",
+            idx + 1,
+            total_count,
+            preview,
+            res.status_message
+        ));
+
+        storage::append_history(HistoryEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            profile_name: profile_name.clone(),
+            engine: engine.clone(),
+            sql: crate::sql_utils::mask_sensitive_sql_for_history(&span.statement),
+            status: res.status_message.clone(),
+            is_error: res.is_error,
+            execution_time_ms: res.execution_time_ms,
+        });
+
+        let is_err = res.is_error;
+        if is_err && first_error.is_none() {
+            first_error = resolve_error_location(
+                full_text,
+                span.start_char,
+                span.end_char,
+                &res.status_message,
+            );
+        }
+
+        items.push(BatchStatementItem {
+            sql: span.statement.clone(),
+            preview,
+            result: res,
+        });
+
+        if is_err && stop_on_error {
+            stopped_at_index = Some(idx + 1);
+            break;
+        }
+    }
+
+    state.sql_batch_cancels.lock().await.remove(tab_id);
+
+    // Query authoritative transaction status from the pinned connection (unless dropped on cancel)
+    if !dropped_pinned_on_cancel {
+        if let Some(ref m_arc) = pinned_mysql {
+            let mut guard = m_arc.lock().await;
+            match probe_mysql_transaction_state(&mut guard.conn).await {
+                Some(true) => {
+                    guard.in_transaction = true;
+                    in_transaction = true;
+                    transaction_state = "open".to_string();
+                }
+                Some(false) => {
+                    guard.in_transaction = false;
+                    in_transaction = false;
+                    transaction_state = "closed".to_string();
+                }
+                None => {
+                    in_transaction = false;
+                    transaction_state = "unknown".to_string();
+                }
+            }
+            if stopped_at_index.is_some()
+                && rollback_on_error
+                && (transaction_state == "open" || transaction_state == "unknown")
+            {
+                let rb = execute_raw_mysql(&mut guard.conn, "ROLLBACK;", None).await;
+                if !rb.is_error {
+                    guard.in_transaction = false;
+                    in_transaction = false;
+                    transaction_state = "closed".to_string();
+                    auto_rolled_back = true;
+                }
+            }
+        } else if let Some(ref p_arc) = pinned_pg {
+            let mut guard = p_arc.lock().await;
+            let h_in_tx = guard.in_transaction;
+            match probe_pg_transaction_state(&mut guard.conn, h_in_tx).await {
+                Some(true) => {
+                    guard.in_transaction = true;
+                    in_transaction = true;
+                    transaction_state = "open".to_string();
+                }
+                Some(false) => {
+                    guard.in_transaction = false;
+                    in_transaction = false;
+                    transaction_state = "closed".to_string();
+                }
+                None => {
+                    in_transaction = false;
+                    transaction_state = "unknown".to_string();
+                }
+            }
+            if stopped_at_index.is_some()
+                && rollback_on_error
+                && (transaction_state == "open" || transaction_state == "unknown")
+            {
+                let rb = execute_raw_pg(&mut guard.conn, "ROLLBACK;", None).await;
+                if !rb.is_error {
+                    guard.in_transaction = false;
+                    in_transaction = false;
+                    transaction_state = "closed".to_string();
+                    auto_rolled_back = true;
+                }
+            }
+        } else if engine == DbEngine::Sqlite {
+            let sess = arc.lock().await;
+            if let DriverHandle::Sqlite(ref m) = sess.driver {
+                if let Ok(g) = m.lock() {
+                    in_transaction = !g.is_autocommit();
+                    transaction_state = if in_transaction { "open" } else { "closed" }.to_string();
+                    if stopped_at_index.is_some() && rollback_on_error && in_transaction {
+                        if g.execute("ROLLBACK;", []).is_ok() {
+                            in_transaction = false;
+                            transaction_state = "closed".to_string();
+                            auto_rolled_back = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(stop_idx) = stopped_at_index {
+        if !aborted {
+            if auto_rolled_back {
+                completed_logs.push(format!(
+                    "[自動ROLLBACK] #{} / {} 文目でエラー停止したため ROLLBACK を実行しました。\n",
+                    stop_idx, total_count
+                ));
+            } else if transaction_state == "open" {
+                completed_logs.push(format!(
+                    "[警告] #{} / {} 文目でエラー停止しました。トランザクションが開いたままです（未コミット）。COMMIT または ROLLBACK を実行してください。\n",
+                    stop_idx, total_count
+                ));
+            } else if transaction_state == "unknown" {
+                completed_logs.push(format!(
+                    "[注意] #{} / {} 文目でエラー停止しました。トランザクション状態は不明です（判定クエリ取得不可）。必要に応じて ROLLBACK を実行してください。\n",
+                    stop_idx, total_count
+                ));
+            } else {
+                completed_logs.push(format!(
+                    "[停止] #{} / {} 文目でエラー停止しました（トランザクションは開いていません）。\n",
+                    stop_idx, total_count
+                ));
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "sql-progress",
+        SqlProgressEvent {
+            tab_id: tab_id.to_string(),
+            current_index: total_count,
+            total_count,
+            preview: String::new(),
+            completed_logs,
+            done: true,
+        },
+    );
+
+    Ok(BatchExecutionResponse {
+        items,
+        total_ms,
+        first_error,
+        total_statements: total_count,
+        stopped_at_index,
+        in_transaction,
+        transaction_state,
+        auto_rolled_back,
+        aborted,
+    })
+}
+
+pub async fn execute_sql_files_batch(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: &str,
+    tab_id: &str,
+    file_paths: Vec<String>,
+    stop_on_error: bool,
+    rollback_on_error: bool,
+    job_id: String,
+) -> Result<FileBatchExecutionResponse, String> {
+    if file_paths.is_empty() {
+        return Err("実行対象のSQLファイルが選択されていません。".to_string());
+    }
+    state.file_batch_cancel.store(false, Ordering::SeqCst);
+
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。接続先を選んでから実行してください。".to_string())?;
+
+    let (engine, is_read_only) = {
+        let sess = arc.lock().await;
+        (sess.profile.engine.clone(), sess.profile.is_read_only)
+    };
+
+    let pinned_mysql = if engine == DbEngine::Mysql {
+        Some(get_or_open_tab_mysql(&arc, tab_id).await?)
+    } else {
+        None
+    };
+    let pinned_pg = if engine == DbEngine::Postgresql {
+        Some(get_or_open_tab_pg(&arc, tab_id).await?)
+    } else {
+        None
+    };
+
+    let total_files = file_paths.len();
+    let mut summaries: Vec<FileBatchItemSummary> = file_paths
+        .iter()
+        .map(|p| {
+            let path_obj = Path::new(p);
+            let name = path_obj
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.clone());
+            let size_bytes = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            FileBatchItemSummary {
+                path: p.clone(),
+                name,
+                size_bytes,
+                status: "pending".to_string(),
+                statements_total: 0,
+                statements_executed: 0,
+                affected_rows: 0,
+                elapsed_ms: 0.0,
+                stopped_at_statement: None,
+                error_message: None,
+            }
+        })
+        .collect();
+
+    let mut total_ms = 0.0;
+    let mut total_affected_rows: u64 = 0;
+    let mut stopped_at_file_index: Option<usize> = None;
+    let mut stopped_at_statement: Option<usize> = None;
+    let mut aborted = false;
+
+    'file_loop: for f_idx in 0..total_files {
+        if state.file_batch_cancel.load(Ordering::SeqCst) {
+            aborted = true;
+            summaries[f_idx].status = "aborted".to_string();
+            break;
+        }
+
+        let file_path = summaries[f_idx].path.clone();
+        let file_name = summaries[f_idx].name.clone();
+        let bytes = match std::fs::read(&file_path) {
+            Ok(b) => b,
+            Err(e) => {
+                summaries[f_idx].status = "error".to_string();
+                summaries[f_idx].error_message = Some(format!("ファイル読込失敗: {e}"));
+                stopped_at_file_index = Some(f_idx + 1);
+                if stop_on_error {
+                    break;
+                }
+                continue;
+            }
+        };
+        let slice = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+        {
+            &bytes[3..]
+        } else {
+            &bytes[..]
+        };
+        let content = String::from_utf8_lossy(slice);
+        let spans = split_statements_with_spans_for_engine(&content, &engine);
+        let stmt_total = spans.len();
+        summaries[f_idx].statements_total = stmt_total;
+
+        let file_start = Instant::now();
+        let mut file_affected: u64 = 0;
+        let mut file_executed: usize = 0;
+        let mut file_failed = false;
+
+        let emit_step = if stmt_total > 400 {
+            20
+        } else if stmt_total > 100 {
+            5
+        } else {
+            1
+        };
+
+        for (s_idx, span) in spans.iter().enumerate() {
+            if state.file_batch_cancel.load(Ordering::SeqCst) {
+                aborted = true;
+                summaries[f_idx].status = "aborted".to_string();
+                summaries[f_idx].statements_executed = file_executed;
+                summaries[f_idx].affected_rows = file_affected;
+                summaries[f_idx].elapsed_ms = file_start.elapsed().as_secs_f64() * 1000.0;
+                total_ms += summaries[f_idx].elapsed_ms;
+                break 'file_loop;
+            }
+
+            if s_idx == 0 || s_idx + 1 == stmt_total || s_idx % emit_step == 0 {
+                let _ = app.emit(
+                    "file-batch-progress",
+                    FileBatchProgressEvent {
+                        job_id: job_id.clone(),
+                        current_file_index: f_idx,
+                        total_files,
+                        current_file_name: file_name.clone(),
+                        current_stmt_index: s_idx,
+                        total_stmts_in_file: stmt_total,
+                        preview: sql_command_preview(&span.statement, 80),
+                        done: false,
+                    },
+                );
+            }
+
+            let res = if is_read_only {
+                match validate_read_only_sql_for_engine(&span.statement, &engine) {
+                    Ok(()) => {
+                        if let Some(ref m_arc) = pinned_mysql {
+                            let mut guard = m_arc.lock().await;
+                            let r = execute_raw_mysql(&mut guard.conn, &span.statement, None).await;
+                            if !r.is_error {
+                                update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                            }
+                            r
+                        } else if let Some(ref p_arc) = pinned_pg {
+                            let mut guard = p_arc.lock().await;
+                            let r = execute_raw_pg(&mut guard.conn, &span.statement, None).await;
+                            if !r.is_error {
+                                update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                            }
+                            r
+                        } else {
+                            let sess = arc.lock().await;
+                            run_driver_sql(&sess.driver, &span.statement).await
+                        }
+                    }
+                    Err(msg) => QueryResult {
+                        columns: Vec::new(),
+                        rows: Vec::new(),
+                        affected_rows: None,
+                        status_message: msg,
+                        execution_time_ms: 0.0,
+                        is_error: true,
+                        truncated: false,
+                    },
+                }
+            } else if let Some(ref m_arc) = pinned_mysql {
+                let mut guard = m_arc.lock().await;
+                let r = execute_raw_mysql(&mut guard.conn, &span.statement, None).await;
+                if !r.is_error {
+                    update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                }
+                r
+            } else if let Some(ref p_arc) = pinned_pg {
+                let mut guard = p_arc.lock().await;
+                let r = execute_raw_pg(&mut guard.conn, &span.statement, None).await;
+                if !r.is_error {
+                    update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
+                }
+                r
+            } else {
+                let sess = arc.lock().await;
+                run_driver_sql(&sess.driver, &span.statement).await
+            };
+
+            if res.is_error {
+                file_failed = true;
+                summaries[f_idx].status = "error".to_string();
+                summaries[f_idx].stopped_at_statement = Some(s_idx + 1);
+                summaries[f_idx].error_message = Some(res.status_message);
+                if stop_on_error {
+                    stopped_at_file_index = Some(f_idx + 1);
+                    stopped_at_statement = Some(s_idx + 1);
+                    break;
+                }
+            } else {
+                file_executed += 1;
+                if let Some(aff) = res.affected_rows {
+                    file_affected += aff;
+                    total_affected_rows += aff;
+                }
+            }
+        }
+
+        let elapsed = file_start.elapsed().as_secs_f64() * 1000.0;
+        total_ms += elapsed;
+        summaries[f_idx].statements_executed = file_executed;
+        summaries[f_idx].affected_rows = file_affected;
+        summaries[f_idx].elapsed_ms = elapsed;
+        if !file_failed {
+            summaries[f_idx].status = "ok".to_string();
+        }
+        if file_failed && stop_on_error {
+            break;
+        }
+    }
+
+    // Authoritative transaction state probe & optional auto-ROLLBACK
+    let mut in_transaction = false;
+    let mut transaction_state = "closed".to_string();
+    let mut auto_rolled_back = false;
+    let had_stop = stopped_at_file_index.is_some() || aborted;
+
+    if let Some(ref m_arc) = pinned_mysql {
+        let mut guard = m_arc.lock().await;
+        match probe_mysql_transaction_state(&mut guard.conn).await {
+            Some(true) => {
+                guard.in_transaction = true;
+                in_transaction = true;
+                transaction_state = "open".to_string();
+            }
+            Some(false) => {
+                guard.in_transaction = false;
+                in_transaction = false;
+                transaction_state = "closed".to_string();
+            }
+            None => {
+                in_transaction = false;
+                transaction_state = "unknown".to_string();
+            }
+        }
+        if had_stop
+            && rollback_on_error
+            && (transaction_state == "open" || transaction_state == "unknown")
+        {
+            let rb = execute_raw_mysql(&mut guard.conn, "ROLLBACK;", None).await;
+            if !rb.is_error {
+                guard.in_transaction = false;
+                in_transaction = false;
+                transaction_state = "closed".to_string();
+                auto_rolled_back = true;
+            }
+        }
+    } else if let Some(ref p_arc) = pinned_pg {
+        let mut guard = p_arc.lock().await;
+        let h_in_tx = guard.in_transaction;
+        match probe_pg_transaction_state(&mut guard.conn, h_in_tx).await {
+            Some(true) => {
+                guard.in_transaction = true;
+                in_transaction = true;
+                transaction_state = "open".to_string();
+            }
+            Some(false) => {
+                guard.in_transaction = false;
+                in_transaction = false;
+                transaction_state = "closed".to_string();
+            }
+            None => {
+                in_transaction = false;
+                transaction_state = "unknown".to_string();
+            }
+        }
+        if had_stop
+            && rollback_on_error
+            && (transaction_state == "open" || transaction_state == "unknown")
+        {
+            let rb = execute_raw_pg(&mut guard.conn, "ROLLBACK;", None).await;
+            if !rb.is_error {
+                guard.in_transaction = false;
+                in_transaction = false;
+                transaction_state = "closed".to_string();
+                auto_rolled_back = true;
+            }
+        }
+    } else if engine == DbEngine::Sqlite {
+        let sess = arc.lock().await;
+        if let DriverHandle::Sqlite(ref m) = sess.driver {
+            if let Ok(g) = m.lock() {
+                in_transaction = !g.is_autocommit();
+                transaction_state = if in_transaction { "open" } else { "closed" }.to_string();
+                if had_stop && rollback_on_error && in_transaction {
+                    if g.execute("ROLLBACK;", []).is_ok() {
+                        in_transaction = false;
+                        transaction_state = "closed".to_string();
+                        auto_rolled_back = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "file-batch-progress",
+        FileBatchProgressEvent {
+            job_id,
+            current_file_index: total_files,
+            total_files,
+            current_file_name: String::new(),
+            current_stmt_index: 0,
+            total_stmts_in_file: 0,
+            preview: String::new(),
+            done: true,
+        },
+    );
+
+    Ok(FileBatchExecutionResponse {
+        files: summaries,
+        total_ms,
+        total_affected_rows,
+        stopped_at_file_index,
+        stopped_at_statement,
+        in_transaction,
+        transaction_state,
+        auto_rolled_back,
+        aborted,
+    })
+}
+
+fn resolve_spans_for_mode(
+    full_text: &str,
+    cursor: usize,
+    mode: &str,
+    engine: &DbEngine,
+) -> Vec<StatementSpan> {
+    let trimmed = full_text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if mode == "procedure" {
+        return vec![StatementSpan {
+            statement: trimmed.to_string(),
+            start_char: 0,
+            end_char: full_text.chars().count(),
+        }];
+    }
+    let all = split_statements_with_spans_for_engine(full_text, engine);
+    if all.is_empty() {
+        return Vec::new();
+    }
+    match mode {
+        "all" => all,
+        "from_caret" => {
+            let idx = all
+                .iter()
+                .position(|s| cursor <= s.end_char)
+                .unwrap_or(all.len() - 1);
+            all[idx..].to_vec()
+        }
+        _ => {
+            let idx = all
+                .iter()
+                .position(|s| cursor <= s.end_char)
+                .unwrap_or(all.len() - 1);
+            vec![all[idx].clone()]
+        }
+    }
+}
+
+async fn run_driver_sql(driver: &DriverHandle, sql: &str) -> QueryResult {
+    match driver {
+        DriverHandle::Mysql(p) => execute_single_mysql(p, sql).await,
+        DriverHandle::Postgres(p) => execute_single_pg(p, sql).await,
+        DriverHandle::Sqlite(m) => match m.lock() {
+            Ok(guard) => execute_single_sqlite(&guard, sql, None),
+            Err(e) => QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected_rows: None,
+                status_message: format!("SQLiteロックエラー: {e}"),
+                execution_time_ms: 0.0,
+                is_error: true,
+                truncated: false,
+            },
+        },
+    }
+}
+
+pub async fn execute_dml_batch(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: &str,
+    statements: Vec<String>,
+    job_id: Option<String>,
+) -> Result<usize, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let sess = arc.lock().await;
+    if sess.profile.is_read_only {
+        return Err("読み取り専用保護ロックが有効なため変更をコミットできません。".to_string());
+    }
+    let count = statements.len();
+    let jid = job_id.unwrap_or_default();
+
+    let emit_prog = |idx: usize, preview: String, done: bool| {
+        if !jid.is_empty() {
+            let _ = app.emit(
+                "dml-progress",
+                DmlProgressEvent {
+                    job_id: jid.clone(),
+                    current_index: idx,
+                    total_count: count,
+                    preview,
+                    done,
+                },
+            );
+        }
+    };
+
+    match &sess.driver {
+        DriverHandle::Mysql(pool) => {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|e| format!("MySQL接続取得エラー: {e}"))?;
+            let begin_res = execute_raw_mysql(&mut conn, "BEGIN;", None).await;
+            if begin_res.is_error {
+                return Err(begin_res.status_message);
+            }
+            for (idx, stmt) in statements.iter().enumerate() {
+                emit_prog(idx, sql_command_preview(stmt, 72), false);
+                let r = execute_raw_mysql(&mut conn, stmt, None).await;
+                if r.is_error {
+                    let _ = execute_raw_mysql(&mut conn, "ROLLBACK;", None).await;
+                    emit_prog(idx, String::new(), true);
+                    return Err(r.status_message);
+                }
+            }
+            let commit_res = execute_raw_mysql(&mut conn, "COMMIT;", None).await;
+            if commit_res.is_error {
+                let _ = execute_raw_mysql(&mut conn, "ROLLBACK;", None).await;
+                emit_prog(count, String::new(), true);
+                return Err(commit_res.status_message);
+            }
+        }
+        DriverHandle::Postgres(pool) => {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(|e| format!("PostgreSQL接続取得エラー: {e}"))?;
+            let begin_res = execute_raw_pg(&mut conn, "BEGIN;", None).await;
+            if begin_res.is_error {
+                return Err(begin_res.status_message);
+            }
+            for (idx, stmt) in statements.iter().enumerate() {
+                emit_prog(idx, sql_command_preview(stmt, 72), false);
+                let r = execute_raw_pg(&mut conn, stmt, None).await;
+                if r.is_error {
+                    let _ = execute_raw_pg(&mut conn, "ROLLBACK;", None).await;
+                    emit_prog(idx, String::new(), true);
+                    return Err(r.status_message);
+                }
+            }
+            let commit_res = execute_raw_pg(&mut conn, "COMMIT;", None).await;
+            if commit_res.is_error {
+                let _ = execute_raw_pg(&mut conn, "ROLLBACK;", None).await;
+                emit_prog(count, String::new(), true);
+                return Err(commit_res.status_message);
+            }
+        }
+        DriverHandle::Sqlite(m) => {
+            let guard = m.lock().map_err(|e| format!("SQLiteロックエラー: {e}"))?;
+            let begin_res = execute_single_sqlite(&guard, "BEGIN;", None);
+            if begin_res.is_error {
+                return Err(begin_res.status_message);
+            }
+            for (idx, stmt) in statements.iter().enumerate() {
+                emit_prog(idx, sql_command_preview(stmt, 72), false);
+                let r = execute_single_sqlite(&guard, stmt, None);
+                if r.is_error {
+                    let _ = execute_single_sqlite(&guard, "ROLLBACK;", None);
+                    emit_prog(idx, String::new(), true);
+                    return Err(r.status_message);
+                }
+            }
+            let commit_res = execute_single_sqlite(&guard, "COMMIT;", None);
+            if commit_res.is_error {
+                let _ = execute_single_sqlite(&guard, "ROLLBACK;", None);
+                emit_prog(count, String::new(), true);
+                return Err(commit_res.status_message);
+            }
+        }
+    }
+
+    emit_prog(count, String::new(), true);
+    Ok(count)
+}
+
+pub async fn execute_explain(
+    state: &AppState,
+    profile_id: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let sess = arc.lock().await;
+    let spans = split_statements_with_spans_for_engine(sql, &sess.profile.engine);
+    if spans.is_empty() {
+        return Err("EXPLAIN 対象のSQLがありません。".to_string());
+    }
+    if spans.len() > 1 {
+        return Err("EXPLAIN は1文ずつ実行してください（複文は安全のため対象外です）。".to_string());
+    }
+    let single_sql = spans[0].statement.trim();
+    if sess.profile.is_read_only {
+        validate_read_only_sql_for_engine(single_sql, &sess.profile.engine)?;
+    }
+    let explain_sql = match sess.profile.engine {
+        DbEngine::Sqlite => format!("EXPLAIN QUERY PLAN {single_sql}"),
+        DbEngine::Mysql | DbEngine::Postgresql => format!("EXPLAIN {single_sql}"),
+    };
+    if sess.profile.is_read_only {
+        validate_read_only_sql_for_engine(&explain_sql, &sess.profile.engine)?;
+    }
+    Ok(run_driver_sql(&sess.driver, &explain_sql).await)
+}
+
+pub async fn generate_sql_dump(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: &str,
+    tables: Vec<(String, String)>, // (schema, table_name)
+    include_structure: bool,
+    include_data: bool,
+    include_drop: bool,
+    disable_fk: bool,
+    wrap_transaction: bool,
+    bulk_insert: bool,
+    output_path: String,
+) -> Result<String, String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let sess = arc.lock().await;
+    let engine = sess.profile.engine.clone();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "-- KiriSQL SQL Dump ({:?})\n-- Profile: {}\n-- Generated: {}\n\n",
+        engine,
+        sess.profile.name,
+        Local::now().format("%Y-%m-%d %H:%M:%S")
+    ));
+    if engine == DbEngine::Mysql {
+        out.push_str("SET NAMES utf8mb4;\n");
+        if disable_fk {
+            out.push_str("SET FOREIGN_KEY_CHECKS = 0;\n");
+        }
+    } else if engine == DbEngine::Sqlite && disable_fk {
+        out.push_str("PRAGMA foreign_keys = OFF;\n");
+    }
+    if wrap_transaction {
+        out.push_str("BEGIN;\n");
+    }
+    out.push('\n');
+
+    let q_ident = |s: &str| -> String {
+        if engine == DbEngine::Mysql {
+            format!("`{}`", s.replace('`', "``"))
+        } else {
+            format!("\"{}\"", s.replace('"', "\"\""))
+        }
+    };
+    let q_tbl = |sc: &str, tn: &str| -> String {
+        if !sc.is_empty() && sc != "main" {
+            format!("{}.{}", q_ident(sc), q_ident(tn))
+        } else {
+            q_ident(tn)
+        }
+    };
+    let esc_val = |v: &Option<String>| -> String {
+        match v {
+            None => "NULL".to_string(),
+            Some(s) => {
+                if engine == DbEngine::Mysql {
+                    format!(
+                        "'{}'",
+                        s.replace('\\', "\\\\")
+                            .replace('\'', "\\'")
+                            .replace('\r', "\\r")
+                            .replace('\n', "\\n")
+                    )
+                } else {
+                    format!("'{}'", s.replace('\'', "''"))
+                }
+            }
+        }
+    };
+
+    let mut total_rows: usize = 0;
+    let total_tables = tables.len();
+    for (idx, (sc, tn)) in tables.iter().enumerate() {
+        let fq = q_tbl(sc, tn);
+        let _ = app.emit(
+            "dump-progress",
+            DumpProgressEvent {
+                current_index: idx,
+                total_tables,
+                current_table: if sc.is_empty() || sc == "main" {
+                    tn.clone()
+                } else {
+                    format!("{sc}.{tn}")
+                },
+                exported_rows: total_rows,
+                done: false,
+            },
+        );
+        out.push_str(&format!("-- ----------------------------------------\n-- Table: {fq}\n-- ----------------------------------------\n"));
+        if include_drop {
+            out.push_str(&format!("DROP TABLE IF EXISTS {fq};\n"));
+        }
+        if include_structure {
+            let ddl = match &sess.driver {
+                DriverHandle::Mysql(p) => {
+                    let r = execute_single_mysql(p, &format!("SHOW CREATE TABLE {fq};")).await;
+                    r.rows
+                        .first()
+                        .and_then(|row| row.get(1))
+                        .and_then(|c| c.clone())
+                        .map(|d| format!("{d};\n"))
+                        .unwrap_or_default()
+                }
+                DriverHandle::Sqlite(m) => m
+                    .lock()
+                    .ok()
+                    .and_then(|g| {
+                        let r = execute_single_sqlite(
+                            &g,
+                            &format!(
+                                "SELECT sql FROM sqlite_master WHERE name = '{}' LIMIT 1;",
+                                tn.replace('\'', "''")
+                            ),
+                            None,
+                        );
+                        r.rows
+                            .first()
+                            .and_then(|row| row.first())
+                            .and_then(|c| c.clone())
+                            .map(|d| format!("{d};\n"))
+                    })
+                    .unwrap_or_default(),
+                DriverHandle::Postgres(p) => {
+                    let d = build_pg_table_ddl(p, sc, tn).await;
+                    format!("{d}\n")
+                }
+            };
+            if !ddl.is_empty() {
+                out.push_str(&ddl);
+                out.push('\n');
+            }
+        }
+        if include_data {
+            let data_res = run_driver_sql(&sess.driver, &format!("SELECT * FROM {fq};")).await;
+            if !data_res.is_error && !data_res.rows.is_empty() && !data_res.columns.is_empty() {
+                total_rows += data_res.rows.len();
+                let col_list = data_res
+                    .columns
+                    .iter()
+                    .map(|c| q_ident(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if bulk_insert {
+                    for chunk in data_res.rows.chunks(200) {
+                        let tuples = chunk
+                            .iter()
+                            .map(|row| {
+                                let vals = (0..data_res.columns.len())
+                                    .map(|i| esc_val(row.get(i).unwrap_or(&None)))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                format!("    ({vals})")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",\n");
+                        out.push_str(&format!("INSERT INTO {fq} ({col_list}) VALUES\n{tuples};\n"));
+                    }
+                } else {
+                    for row in &data_res.rows {
+                        let vals = (0..data_res.columns.len())
+                            .map(|i| esc_val(row.get(i).unwrap_or(&None)))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        out.push_str(&format!("INSERT INTO {fq} ({col_list}) VALUES ({vals});\n"));
+                    }
+                }
+                out.push('\n');
+            }
+        }
+    }
+
+    if wrap_transaction {
+        out.push_str("COMMIT;\n");
+    }
+    if engine == DbEngine::Mysql && disable_fk {
+        out.push_str("SET FOREIGN_KEY_CHECKS = 1;\n");
+    } else if engine == DbEngine::Sqlite && disable_fk {
+        out.push_str("PRAGMA foreign_keys = ON;\n");
+    }
+
+    std::fs::write(&output_path, out).map_err(|e| format!("ダンプ保存エラー: {e}"))?;
+    let _ = app.emit(
+        "dump-progress",
+        DumpProgressEvent {
+            current_index: total_tables,
+            total_tables,
+            current_table: String::new(),
+            exported_rows: total_rows,
+            done: true,
+        },
+    );
+    Ok(format!(
+        "{} テーブル ({} 行) を書き出しました。",
+        tables.len(),
+        total_rows
+    ))
+}

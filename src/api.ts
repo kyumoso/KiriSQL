@@ -1,0 +1,125 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import type {
+  BatchExecutionResponse,
+  ConnectionProfile,
+  DmlProgressEvent,
+  DumpProgressEvent,
+  FileBatchExecutionResponse,
+  FileBatchProgressEvent,
+  HistoryEntry,
+  SchemaSnapshot,
+  SqlFileEntry,
+  SqlProgressEvent,
+  XlsxSheetInput,
+} from "./types";
+
+export const api = {
+  loadProfiles: () => invoke<ConnectionProfile[]>("load_profiles"),
+  importLegacyProfiles: () => invoke<ConnectionProfile[]>("import_legacy_profiles"),
+  saveProfiles: (profiles: ConnectionProfile[]) =>
+    invoke<void>("save_profiles", { profiles }),
+  loadHistory: () => invoke<HistoryEntry[]>("load_history"),
+  connectDatabase: (profile: ConnectionProfile) =>
+    invoke<SchemaSnapshot>("connect_database", { profile }),
+  testConnection: (profile: ConnectionProfile) =>
+    invoke<string>("test_connection", { profile }),
+  cancelSqlBatch: (tabId: string) =>
+    invoke<void>("cancel_sql_batch", { tabId }),
+  disconnectDatabase: (profileId: string) =>
+    invoke<void>("disconnect_database", { profileId }),
+  refreshSchema: (profileId: string) =>
+    invoke<SchemaSnapshot>("refresh_schema", { profileId }),
+  switchSchema: (profileId: string, schemaName: string) =>
+    invoke<string>("switch_schema", { profileId, schemaName }),
+  setReadOnly: (profileId: string, isReadOnly: boolean) =>
+    invoke<boolean>("set_read_only", { profileId, isReadOnly }),
+  fetchTableDdl: (profileId: string, schema: string, tableName: string) =>
+    invoke<string>("fetch_table_ddl", { profileId, schema, tableName }),
+  executeSqlBatch: (params: {
+    profileId: string;
+    tabId: string;
+    fullText: string;
+    selectedStart: number | null;
+    selectedEnd: number | null;
+    mode: "caret" | "from_caret" | "all" | "procedure";
+    stopOnError: boolean;
+    rollbackOnError?: boolean;
+  }) => invoke<BatchExecutionResponse>("execute_sql_batch", params),
+  listSqlFilesInDir: (dirPath: string) =>
+    invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),
+  statSqlFiles: (paths: string[]) =>
+    invoke<SqlFileEntry[]>("stat_sql_files", { paths }),
+  executeSqlFilesBatch: (params: {
+    profileId: string;
+    tabId: string;
+    filePaths: string[];
+    stopOnError: boolean;
+    rollbackOnError?: boolean;
+    jobId: string;
+  }) => invoke<FileBatchExecutionResponse>("execute_sql_files_batch", params),
+  cancelFileBatch: () => invoke<void>("cancel_file_batch"),
+  closeTabConnection: (profileId: string, tabId: string) =>
+    invoke<void>("close_tab_connection", { profileId, tabId }),
+  executeDmlBatch: (profileId: string, statements: string[], jobId?: string) =>
+    invoke<number>("execute_dml_batch", { profileId, statements, jobId: jobId ?? null }),
+  executeExplain: (profileId: string, sql: string) =>
+    invoke<import("./types").QueryResult>("execute_explain", { profileId, sql }),
+  generateSqlDump: (params: {
+    profileId: string;
+    tables: [string, string][];
+    includeStructure: boolean;
+    includeData: boolean;
+    includeDrop: boolean;
+    disableFk: boolean;
+    wrapTransaction: boolean;
+    bulkInsert: boolean;
+    outputPath: string;
+  }) => invoke<string>("generate_sql_dump", params),
+  exportXlsx: (
+    path: string,
+    sheets: XlsxSheetInput[],
+    includeLogicalHeaders: boolean
+  ) => invoke<void>("export_xlsx", { path, sheets, includeLogicalHeaders }),
+  exportSchemaDocXlsx: (
+    path: string,
+    dbName: string,
+    tables: import("./types").TableMeta[]
+  ) => invoke<void>("export_schema_doc_xlsx", { path, dbName, tables }),
+  exportErXlsx: (
+    path: string,
+    dbName: string,
+    tables: import("./types").TableMeta[]
+  ) => invoke<void>("export_er_xlsx", { path, dbName, tables }),
+  exportDelimited: (
+    path: string,
+    columns: string[],
+    rows: (string | null)[][],
+    isTsv: boolean
+  ) => invoke<void>("export_delimited", { path, columns, rows, isTsv }),
+  getFileSize: (path: string) => invoke<number>("get_file_size", { path }),
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  writeTextFile: (path: string, content: string) =>
+    invoke<void>("write_text_file", { path, content }),
+  openHelpHtml: () => invoke<void>("open_help_html"),
+  onAppMenu: (cb: (actionId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("app-menu", (e) => cb(e.payload)),
+  onSqlProgress: (cb: (ev: SqlProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<SqlProgressEvent>("sql-progress", (e) => cb(e.payload)),
+  onFileBatchProgress: (cb: (ev: FileBatchProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<FileBatchProgressEvent>("file-batch-progress", (e) => cb(e.payload)),
+  onDumpProgress: (cb: (ev: DumpProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<DumpProgressEvent>("dump-progress", (e) => cb(e.payload)),
+  onDmlProgress: (cb: (ev: DmlProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<DmlProgressEvent>("dml-progress", (e) => cb(e.payload)),
+  openFileDialog: (filters?: { name: string; extensions: string[] }[]) =>
+    open({ multiple: false, filters }),
+  openMultiFilesDialog: (filters?: { name: string; extensions: string[] }[]) =>
+    open({ multiple: true, filters }),
+  openDirectoryDialog: () => open({ directory: true, multiple: false }),
+  saveFileDialog: (
+    defaultPath: string,
+    filters?: { name: string; extensions: string[] }[]
+  ) => save({ defaultPath, filters }),
+};
