@@ -671,8 +671,145 @@ pub fn mask_sensitive_sql_for_history(sql: &str) -> String {
     masked
 }
 
+
+/// SQL がタブ接続の「セッション既定のトランザクションモード」を切り替える文かを判定する。
+/// - `Some(true)`  : セッションを読み取り専用にする文
+/// - `Some(false)` : セッションを読み書き可能に戻す文
+/// - `None`        : それ以外
+///
+/// 保護ロック OFF のまま `SET SESSION TRANSACTION READ ONLY;` を流すと、そのタブの固定接続だけが
+/// 読み取り専用のまま残り、画面上は書き込み可能に見えるのに UPDATE が
+/// `1792 (25006): Cannot execute statement in a READ ONLY transaction` で失敗する。
+/// その食い違いを防ぐために使う。
+pub fn detect_session_read_only_change(sql: &str, engine: &DbEngine) -> Option<bool> {
+    let body = strip_leading_comments_for_engine(sql, engine)
+        .trim()
+        .trim_end_matches(';')
+        .trim();
+    let upper = body.to_uppercase();
+    let patterns: &[&str] = match engine {
+        DbEngine::Mysql => &[
+            // SET SESSION TRANSACTION READ ONLY / SET LOCAL TRANSACTION ISOLATION LEVEL ..., READ ONLY
+            r"^SET\s+(?:SESSION|LOCAL)\s+TRANSACTION\b.*\bREAD\s+(ONLY|WRITE)\b",
+            // SET [SESSION] transaction_read_only = 1 / @@session.tx_read_only := ON など
+            r"^SET\s+(?:(?:SESSION|LOCAL)\s+|@@SESSION\.|@@LOCAL\.|@@)?`?(?:TRANSACTION_READ_ONLY|TX_READ_ONLY)`?\s*:?=\s*'?(1|ON|TRUE|0|OFF|FALSE)'?\s*$",
+        ],
+        DbEngine::Postgresql => &[
+            r"^SET\s+SESSION\s+CHARACTERISTICS\s+AS\s+TRANSACTION\b.*\bREAD\s+(ONLY|WRITE)\b",
+            r"^SET\s+(?:SESSION\s+)?DEFAULT_TRANSACTION_READ_ONLY\s*(?:=|TO)\s*'?(ON|TRUE|YES|1|OFF|FALSE|NO|0)'?\s*$",
+        ],
+        DbEngine::Sqlite => &[r"^PRAGMA\s+QUERY_ONLY\s*=\s*'?(ON|TRUE|YES|1|OFF|FALSE|NO|0)'?\s*$"],
+    };
+    for pat in patterns {
+        let Ok(re) = Regex::new(&format!("(?s){pat}")) else {
+            continue;
+        };
+        if let Some(cap) = re.captures(&upper) {
+            let v = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            return Some(matches!(v, "ONLY" | "1" | "ON" | "TRUE" | "YES"));
+        }
+    }
+    None
+}
+
+/// DB から返ったエラーが「読み取り専用トランザクション内で書き込もうとした」ものかを判定する。
+/// MySQL / MariaDB: ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION (1792, SQLSTATE 25006)
+/// PostgreSQL     : read_only_sql_transaction (SQLSTATE 25006)
+pub fn is_read_only_transaction_error(msg: &str) -> bool {
+    let low = msg.to_lowercase();
+    low.contains("25006")
+        || low.contains("1792")
+        || low.contains("in a read only transaction")
+        || low.contains("in a read-only transaction")
+}
+
+/// タブ接続のセッションを読み書き可能 / 読み取り専用に明示的にそろえる SQL。
+pub fn session_read_only_sql(engine: &DbEngine, read_only: bool) -> &'static str {
+    match (engine, read_only) {
+        (DbEngine::Mysql, true) => "SET SESSION TRANSACTION READ ONLY;",
+        (DbEngine::Mysql, false) => "SET SESSION TRANSACTION READ WRITE;",
+        (DbEngine::Postgresql, true) => "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;",
+        (DbEngine::Postgresql, false) => "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;",
+        (DbEngine::Sqlite, true) => "PRAGMA query_only = ON;",
+        (DbEngine::Sqlite, false) => "PRAGMA query_only = OFF;",
+    }
+}
+
+/// 保護ロック OFF の状態で、タブ接続だけを読み取り専用にする SQL をブロックするときのメッセージ。
+pub const SESSION_READ_ONLY_VIA_SQL_BLOCKED: &str = "このSQLはタブの接続だけを読み取り専用にするため実行しませんでした（画面の保護ロック表示と実際の接続状態が食い違い、後の UPDATE などが「READ ONLY transaction」エラーになるのを防ぐためです）。読み取り専用にしたい場合は、上部の保護ロック（鍵）ボタンを ON にしてください。";
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn detects_session_read_only_changes_mysql() {
+        let e = DbEngine::Mysql;
+        for sql in [
+            "SET SESSION TRANSACTION READ ONLY;",
+            "set session transaction read only",
+            "-- comment\nSET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY;",
+            "SET LOCAL TRANSACTION READ ONLY",
+            "SET SESSION transaction_read_only = 1;",
+            "SET transaction_read_only=ON",
+            "SET @@session.transaction_read_only = 1",
+            "SET @@tx_read_only := 'ON'",
+        ] {
+            assert_eq!(detect_session_read_only_change(sql, &e), Some(true), "{sql}");
+        }
+        for sql in [
+            "SET SESSION TRANSACTION READ WRITE;",
+            "SET SESSION transaction_read_only = 0",
+            "SET @@session.transaction_read_only = OFF",
+        ] {
+            assert_eq!(detect_session_read_only_change(sql, &e), Some(false), "{sql}");
+        }
+        for sql in [
+            "SET NAMES utf8mb4",
+            "SET @x = 1",
+            // 次の1トランザクションだけに効く文はセッション状態を残さない
+            "SET TRANSACTION READ ONLY",
+            "START TRANSACTION READ ONLY",
+            "UPDATE t SET transaction_read_only = 1",
+            "SELECT 'SET SESSION TRANSACTION READ ONLY'",
+        ] {
+            assert_eq!(detect_session_read_only_change(sql, &e), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn detects_session_read_only_changes_postgres() {
+        let e = DbEngine::Postgresql;
+        assert_eq!(
+            detect_session_read_only_change("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;", &e),
+            Some(true)
+        );
+        assert_eq!(
+            detect_session_read_only_change("set default_transaction_read_only = on", &e),
+            Some(true)
+        );
+        assert_eq!(
+            detect_session_read_only_change("SET SESSION default_transaction_read_only TO 'off'", &e),
+            Some(false)
+        );
+        assert_eq!(
+            detect_session_read_only_change("SET search_path TO public", &e),
+            None
+        );
+    }
+
+    #[test]
+    fn classifies_read_only_transaction_errors() {
+        assert!(is_read_only_transaction_error(
+            "error returned from database: 1792 (25006): Cannot execute statement in a READ ONLY transaction."
+        ));
+        assert!(is_read_only_transaction_error(
+            "error returned from database: cannot execute UPDATE in a read-only transaction"
+        ));
+        assert!(!is_read_only_transaction_error(
+            "error returned from database: 1146 (42S02): Table 'x.y' doesn't exist"
+        ));
+    }
+
     use super::*;
 
     #[test]
