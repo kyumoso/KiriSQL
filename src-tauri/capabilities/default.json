@@ -6,6 +6,8 @@
   "permissions": [
     "core:default",
     "core:window:allow-start-resize-dragging",
-    "dialog:default"
+    "dialog:default",
+    "process:default",
+    "updater:default"
   ]
 }

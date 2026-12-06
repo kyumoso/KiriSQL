@@ -26,7 +26,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.png"
     ]

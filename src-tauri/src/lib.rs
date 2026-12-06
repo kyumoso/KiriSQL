@@ -354,6 +354,7 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
 
     let app_menu = SubmenuBuilder::new(app, "KiriSQL")
         .item(&PredefinedMenuItem::about(app, Some("KiriSQL について"), None)?)
+        .item(&MenuItemBuilder::with_id("check_updates", "アップデートを確認...").build(app)?)
         .separator()
         .item(&PredefinedMenuItem::hide(app, Some("KiriSQL を隠す"))?)
         .item(&PredefinedMenuItem::hide_others(app, Some("ほかを隠す"))?)
@@ -419,6 +420,8 @@ pub fn run() {
     use tauri::Emitter;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::new())
         .setup(|app| {
             let menu = build_japanese_menu(app.handle())?;

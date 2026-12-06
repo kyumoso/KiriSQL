@@ -55,6 +55,8 @@ import { TableEditorPane } from "./components/TableEditorPane";
 import { formatBasicSql } from "./excelClipboard";
 import { generateInteractiveErHtml, generateSchemaHtml, generateSchemaMarkdown } from "./schemaDocExport";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check } from "@tauri-apps/plugin-updater";
 import {
   assessSqlSafety,
   extractBindParameters,
@@ -1162,6 +1164,57 @@ export const App: React.FC = () => {
     }
   }, [showTableSearchModal, tableSearchIndex]);
 
+  const handleCheckUpdates = useCallback(async (silent = false) => {
+    if (!silent) {
+      setStatusMessage("アップデートを確認中...");
+    }
+    try {
+      const update = await check();
+      if (!update?.available) {
+        if (!silent) {
+          setStatusMessage("KiriSQL は最新バージョンです。");
+        }
+        return;
+      }
+      const notes = update.body ? `\n\n更新内容:\n${update.body}` : "";
+      const ok = window.confirm(
+        `KiriSQL v${update.version} が利用可能です。今すぐダウンロードして再起動しますか？${notes}`
+      );
+      if (!ok) {
+        setStatusMessage(`KiriSQL v${update.version} のアップデートが利用可能です。`);
+        return;
+      }
+      let downloaded = 0;
+      let total = 0;
+      setStatusMessage(`KiriSQL v${update.version} をダウンロード中...`);
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((downloaded / total) * 100));
+            setStatusMessage(`KiriSQL v${update.version} をダウンロード中... (${pct}%)`);
+          }
+        } else if (event.event === "Finished") {
+          setStatusMessage(`KiriSQL v${update.version} の適用準備が完了しました。再起動します...`);
+        }
+      });
+      await relaunch();
+    } catch (e) {
+      if (!silent) {
+        setStatusMessage(`アップデート確認エラー: ${String(e)}`);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void handleCheckUpdates(true);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [handleCheckUpdates]);
+
   const menuActionsRef = useRef({
     new_sql: () => handleAddTab(),
     open_sql: () => handleOpenSqlFile(),
@@ -1177,6 +1230,7 @@ export const App: React.FC = () => {
     theme_system: () => setThemeMode("system"),
     theme_light: () => setThemeMode("light"),
     theme_dark: () => setThemeMode("dark"),
+    check_updates: () => void handleCheckUpdates(false),
   });
   menuActionsRef.current = {
     new_sql: () => handleAddTab(),
@@ -1193,6 +1247,7 @@ export const App: React.FC = () => {
     theme_system: () => setThemeMode("system"),
     theme_light: () => setThemeMode("light"),
     theme_dark: () => setThemeMode("dark"),
+    check_updates: () => void handleCheckUpdates(false),
   };
 
   useEffect(() => {
@@ -1436,6 +1491,15 @@ export const App: React.FC = () => {
                   <span>左下プロパティペインの表示切替</span>
                 </button>
                 <div className="popup-sep" />
+                <button
+                  className="popup-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleCheckUpdates(false);
+                  }}
+                >
+                  <span>アップデートを確認...</span>
+                </button>
                 <button
                   className="popup-item"
                   onClick={() => {
