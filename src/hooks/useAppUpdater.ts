@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { useSetStatus } from "../context/StatusContext";
+import { describeUpdateError } from "../updateError";
 
 /**
  * アプリのアップデート確認。
@@ -49,8 +50,9 @@ export function useAppUpdater() {
         });
         await relaunch();
       } catch (e) {
+        console.warn("[updater] update check failed:", e);
         if (!silent) {
-          setStatus(`アップデート確認エラー: ${String(e)}`);
+          setStatus(describeUpdateError(e));
         }
       }
     },

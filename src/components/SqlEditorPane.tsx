@@ -583,7 +583,7 @@ function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]
     if (refs.length > 0 && !isTableClause) {
       const multiRef = refs.length > 1;
       for (const r of refs) {
-        // Also suggest alias/table qualifier itself (e.g. `a.` or `a_bank.`)
+        // Also suggest alias/table qualifier itself (e.g. `a.` or `m_product.`)
         if (r.alias) {
           const alScore = fuzzyScore(typed, r.alias, r.meta.name);
           if (!typed || alScore > 0) {
