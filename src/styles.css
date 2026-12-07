@@ -4439,3 +4439,53 @@ label.share-row:hover {
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* Result copy split button + データ抽出 (copy format) menu */
+.copy-split {
+  display: inline-flex;
+  align-items: center;
+}
+
+.copy-split .copy-split-toggle {
+  width: 14px;
+  min-width: 14px;
+  padding: 0;
+  margin-left: -2px;
+}
+
+.copy-format-menu {
+  width: 236px;
+  min-width: 236px;
+}
+
+.copy-format-menu .popup-item {
+  padding: 3px 8px;
+}
+
+
+.popup-title {
+  padding: 4px 8px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--text-primary);
+}
+
+.popup-group-label {
+  padding: 6px 8px 2px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.popup-check {
+  display: inline-block;
+  width: 18px;
+}
+
+.popup-foot-note {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: normal;
+}
