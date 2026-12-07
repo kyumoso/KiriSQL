@@ -143,7 +143,10 @@ export const App: React.FC = () => {
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [execMode, setExecMode] = useState<"caret" | "from_caret" | "all" | "procedure">("caret");
-  const [treeFilter, setTreeFilter] = useState<string>("");
+  // 接続ごとのツリー絞り込み文字列 (profileId -> filter)
+  const [treeFilters, setTreeFilters] = useState<Record<string, string>>({});
+  const setTreeFilter = (profileId: string, value: string) =>
+    setTreeFilters((prev) => ({ ...prev, [profileId]: value }));
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
@@ -1364,23 +1367,7 @@ export const App: React.FC = () => {
                 >
                   <PanelLeft size={13} />
                 </button>
-                <div className="tree-filter-wrap">
-                  <input
-                    type="text"
-                    value={treeFilter}
-                    onChange={(e) => setTreeFilter(e.target.value)}
-                    placeholder="全スキーマ絞り込み (テーブル/論理名/カラム)"
-                  />
-                  {treeFilter && (
-                    <button
-                      className="tree-filter-clear"
-                      title="フィルタをクリア"
-                      onClick={() => setTreeFilter("")}
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
+                <span className="tree-search-bar-title">データベース</span>
                 <button
                   className="icon-mini-btn"
                   title="全スキーマからテーブルを検索 (⌘P)"
@@ -1404,7 +1391,8 @@ export const App: React.FC = () => {
                     const snap = sessions[prof.id];
                     const isBusy = !!connectingIds[prof.id];
                     const env = ENV_META[prof.environment];
-                    const filterLow = treeFilter.trim().toLowerCase();
+                    const treeFilter = treeFilters[prof.id] ?? "";
+                    const filterLow = snap ? treeFilter.trim().toLowerCase() : "";
                     const filterTokens = filterLow ? filterLow.split(/\s+/).filter(Boolean) : [];
                     const favTables = snap
                       ? snap.tables.filter((t) => favorites.includes(t.name))
@@ -1572,6 +1560,27 @@ export const App: React.FC = () => {
 
                         {snap && isConnExpanded && (
                           <div className="tree-schemas">
+                            {/* 接続ごとの絞り込み */}
+                            <div className="tree-filter-wrap tree-conn-filter">
+                              <input
+                                type="text"
+                                value={treeFilter}
+                                onChange={(e) => setTreeFilter(prof.id, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") setTreeFilter(prof.id, "");
+                                }}
+                                placeholder={`${prof.name} を絞り込み (テーブル/論理名/カラム)`}
+                              />
+                              {treeFilter && (
+                                <button
+                                  className="tree-filter-clear"
+                                  title="フィルタをクリア"
+                                  onClick={() => setTreeFilter(prof.id, "")}
+                                >
+                                  <X size={11} />
+                                </button>
+                              )}
+                            </div>
                             {/* Favorites */}
                             <div className="tree-schema-node">
                               <div
