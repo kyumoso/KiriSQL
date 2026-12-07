@@ -27,6 +27,8 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 dirs = "6"
+# Excel 向けの書式付きコピー: WebView の Clipboard API を通さず OS のクリップボードへ HTML を直接書く
+arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
