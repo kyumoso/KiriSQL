@@ -4,7 +4,8 @@ import { ENV_META, type ConnectionProfile } from "../types";
 
 interface PasswordPromptModalProps {
   profile: ConnectionProfile;
-  onSubmit: (password: string) => void;
+  /** save: このパスワードを保存して次回から尋ねないようにする */
+  onSubmit: (password: string, save: boolean) => void;
   onCancel: () => void;
 }
 
@@ -15,6 +16,7 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
   onCancel,
 }) => {
   const [draft, setDraft] = useState<string>("");
+  const [save, setSave] = useState(false);
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>
@@ -28,7 +30,7 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit(draft);
+            onSubmit(draft, save);
           }}
         >
           <div className="pwd-prompt-body">
@@ -42,7 +44,11 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
               {profile.username}@{profile.host}:{profile.port}
             </div>
             <div className="form-row">
-              <label>パスワード（この接続中のみメモリに保持し、保存しません）</label>
+              <label>
+                {save
+                  ? "パスワード（OS のキーチェーン / 資格情報マネージャーに保存します）"
+                  : "パスワード（この接続中のみメモリに保持し、保存しません）"}
+              </label>
               <input
                 type="password"
                 autoFocus
@@ -50,6 +56,10 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
                 onChange={(e) => setDraft(e.target.value)}
               />
             </div>
+            <label className="pwd-prompt-save">
+              <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+              このパスワードを保存して次回から入力しない
+            </label>
           </div>
           <div className="modal-footer">
             <button type="button" className="btn-secondary" onClick={onCancel}>

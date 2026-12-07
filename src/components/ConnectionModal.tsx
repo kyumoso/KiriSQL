@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import {
   resolveProfileAccent,
@@ -14,6 +14,10 @@ interface ConnectionModalProps {
   onClose: () => void;
   onSaveProfiles: (next: ConnectionProfile[]) => Promise<void>;
   onConnect: (profile: ConnectionProfile) => Promise<void>;
+  /** .kiri ファイルから接続設定を読み込む（読み込んだ接続は保存済み一覧に追加され、この画面にも反映される） */
+  onRequestImport: () => void;
+  /** 接続設定を .kiri ファイルに書き出す（この画面で編集中の内容を渡す） */
+  onRequestExport: (list: ConnectionProfile[], selectedIds: string[]) => void;
 }
 
 const COLOR_PRESETS: { key: string; label: string; hex: string | null }[] = [
@@ -55,6 +59,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   onClose,
   onSaveProfiles,
   onConnect,
+  onRequestImport,
+  onRequestExport,
 }) => {
   const [list, setList] = useState<ConnectionProfile[]>(
     profiles.length > 0 ? profiles : [makeBlank("mysql")]
@@ -70,6 +76,27 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
+
+  // ダイアログを開いている間に外から接続設定が変わったとき（.kiri の読み込み・保護ロック切替など）、
+  // 追加・変更された接続をこの画面の一覧にも反映する
+  const prevProfilesRef = useRef(profiles);
+  useEffect(() => {
+    const prev = prevProfilesRef.current;
+    if (prev === profiles) return;
+    prevProfilesRef.current = profiles;
+    const prevById = new Map(prev.map((p) => [p.id, p]));
+    const changed = profiles.filter((p) => prevById.get(p.id) !== p);
+    if (changed.length === 0) return;
+    setList((cur) => {
+      const next = [...cur];
+      for (const p of changed) {
+        const idx = next.findIndex((x) => x.id === p.id);
+        if (idx >= 0) next[idx] = p;
+        else next.push(p);
+      }
+      return next;
+    });
+  }, [profiles]);
 
   const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
   const active = list[activeIndex] ?? list[0];
@@ -311,6 +338,22 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </div>
                 );
               })}
+            </div>
+            <div className="conn-list-share-bar">
+              <button
+                className="mini-pill"
+                onClick={onRequestImport}
+                title="共有された接続設定ファイル (.kiri) を読み込む"
+              >
+                <FileInput size={12} /> 読み込み...
+              </button>
+              <button
+                className="mini-pill"
+                onClick={() => onRequestExport(list, [active.id])}
+                title="接続設定を .kiri ファイルに書き出して共有する（パスワードは含まれません）"
+              >
+                <FileOutput size={12} /> 書き出し...
+              </button>
             </div>
           </div>
 

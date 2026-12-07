@@ -532,7 +532,7 @@ kbd {
   </section>
 
   <!-- 2. Connection & SSH -->
-  <section id="connection" class="guide-sec" data-keywords="DB接続 接続設定 MySQL PostgreSQL SQLite SSH 踏み台 トンネル 秘密鍵 パーミッション 0600 TLS SSL HandshakeFailure 保護ロック 環境区分 識別カラー">
+  <section id="connection" class="guide-sec" data-keywords="DB接続 接続設定 MySQL PostgreSQL SQLite SSH 踏み台 トンネル 秘密鍵 パーミッション 0600 TLS SSL HandshakeFailure 保護ロック 環境区分 識別カラー 共有 エクスポート インポート 書き出し 読み込み .kiri">
     <h2><span class="sec-num">2</span> DB接続・SSH踏み台・保護ロック</h2>
     <p class="sec-lead">複数の接続プロファイルを環境区分（開発・検証・本番）と識別カラーで整理し、SSH 踏み台経由でもワンクリック接続できます。</p>
 
@@ -540,6 +540,7 @@ kbd {
       <div class="legend-item"><strong>SSH 踏み台 &amp; 秘密鍵パーミッション自動補正</strong>接続設定の「SSH踏み台・詳細設定」タブからポートフォワードを設定可能。秘密鍵の権限が <code>0664</code> 等で広すぎる場合は自動で <code>0600</code> へ補正（または安全な一時コピーを使用）して接続します。</div>
       <div class="legend-item"><strong>ローカル MySQL / PG の TLS 自動フォールバック</strong>Docker やローカル環境の MySQL 5.7 等で TLS ハンドシェイクに失敗した場合、自動的に非 TLS モードで再接続するため設定変更なしで繋がります。</div>
       <div class="legend-item"><strong>読み取り専用保護ロック</strong>ON にすると DB セッションを <code>READ ONLY</code> に切り替え、誤った <code>UPDATE</code> / <code>DELETE</code> / <code>DROP</code> の実行をブロックします。</div>
+      <div class="legend-item"><strong>接続設定の共有 (.kiri)</strong>接続設定ダイアログ左下の「書き出し...」（またはメニュー「ファイル → 接続設定を書き出す」）で、選んだ接続を <code>.kiri</code> ファイルに保存できます。受け取った人は「読み込み...」・ファイルのダブルクリック・ウィンドウへのドラッグ&amp;ドロップで取り込めます。<strong>パスワードは含まれない</strong>ため、初回接続時に入力します（入力ダイアログで保存も可能）。同じ名前の接続がある場合は「名前を変えて追加 / 上書き / 読み込まない」を選べます。</div>
       <div class="legend-item"><strong>本番環境・WHERE なし安全ガード</strong>本番環境での更新系 SQL や、<code>WHERE</code> 句のない <code>UPDATE</code> / <code>DELETE</code>、<code>DROP</code> / <code>TRUNCATE</code> を検知すると、実行前に確認ダイアログを表示します。</div>
     </div>
 

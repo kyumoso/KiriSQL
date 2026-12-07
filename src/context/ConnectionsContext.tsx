@@ -57,8 +57,11 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
   const sessionPasswordsRef = useRef<Record<string, string>>({});
   const [pendingPwdPrompt, setPendingPwdPrompt] = useState<{
     profile: ConnectionProfile;
-    resolve: (pwd: string | null) => void;
+    resolve: (answer: { password: string; save: boolean } | null) => void;
   } | null>(null);
+
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
 
   useEffect(() => {
     api
@@ -69,7 +72,7 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
 
   /** パスワード入力ダイアログを出し、入力（キャンセル時は null）を Promise で返す */
   const requestPassword = useCallback(
-    (profile: ConnectionProfile): Promise<string | null> =>
+    (profile: ConnectionProfile): Promise<{ password: string; save: boolean } | null> =>
       new Promise((resolve) => {
         setPendingPwdPrompt({ profile, resolve });
       }),
@@ -79,6 +82,8 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
   const connectProfile = useCallback(
     async (profile: ConnectionProfile): Promise<ConnectResult> => {
       let effectiveProfile = profile;
+      // パスワード入力ダイアログで「保存する」が選ばれた（接続に成功したら保存する）
+      let savePasswordAfterConnect = false;
       if (profile.engine !== "sqlite" && !profile.savePassword) {
         const cached = sessionPasswordsRef.current[profile.id];
         if (profile.password) {
@@ -91,8 +96,9 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
             setStatus(`${profile.name} への接続をキャンセルしました。`);
             return { status: "cancelled" };
           }
-          sessionPasswordsRef.current[profile.id] = entered;
-          effectiveProfile = { ...profile, password: entered };
+          sessionPasswordsRef.current[profile.id] = entered.password;
+          effectiveProfile = { ...profile, password: entered.password };
+          savePasswordAfterConnect = entered.save;
         }
       }
       setConnectingIds((prev) => ({ ...prev, [profile.id]: true }));
@@ -100,6 +106,14 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
       try {
         const snap = await api.connectDatabase(effectiveProfile);
         setSessions((prev) => ({ ...prev, [profile.id]: snap }));
+        if (savePasswordAfterConnect) {
+          // 以降はパスワードを保存する接続として扱う（OS のキーチェーン等に保存される）
+          const nextProfiles = profilesRef.current.map((p) =>
+            p.id === profile.id ? { ...p, password: effectiveProfile.password, savePassword: true } : p
+          );
+          setProfiles(nextProfiles);
+          api.saveProfiles(nextProfiles).catch((e) => setStatus(`パスワードの保存に失敗しました: ${String(e)}`));
+        }
         setStatus(
           `${profile.name} へ接続完了 — テーブル ${snap.tables.length} 件を取得しました。` +
             (snap.tlsDisabled
@@ -258,8 +272,8 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
       {pendingPwdPrompt && (
         <PasswordPromptModal
           profile={pendingPwdPrompt.profile}
-          onSubmit={(pwd) => {
-            pendingPwdPrompt.resolve(pwd);
+          onSubmit={(password, save) => {
+            pendingPwdPrompt.resolve({ password, save });
             setPendingPwdPrompt(null);
           }}
           onCancel={() => {

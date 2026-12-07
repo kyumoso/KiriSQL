@@ -9,6 +9,8 @@ export type AppMenuActionId =
   | "batch_run_files"
   | "save_sql"
   | "open_conn"
+  | "import_conn"
+  | "export_conn"
   | "search_tables"
   | "toggle_tree"
   | "open_er"

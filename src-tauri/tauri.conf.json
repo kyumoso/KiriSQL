@@ -38,6 +38,24 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "kiri"
+        ],
+        "name": "KiriSQL Connections",
+        "description": "KiriSQL 接続設定ファイル",
+        "role": "Editor",
+        "mimeType": "application/x-kirisql-connections",
+        "exportedType": {
+          "identifier": "jp.kirisql.connections",
+          "conformsTo": [
+            "public.json",
+            "public.data"
+          ]
+        }
+      }
     ]
   },
   "plugins": {
