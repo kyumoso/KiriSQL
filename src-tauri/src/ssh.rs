@@ -226,3 +226,22 @@ impl Drop for SshTunnelGuard {
         }
     }
 }
+
+/// Windows 版で SSH トンネルが使えるかの確認（CI の windows-latest で実行）
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// OS 標準の ssh クライアントが解決できること（Windows では System32\OpenSSH\ssh.exe）
+    #[test]
+    fn resolves_runnable_ssh_program() {
+        let prog = resolve_ssh_program();
+        let out = Command::new(&prog)
+            .arg("-V")
+            .output()
+            .unwrap_or_else(|e| panic!("{} を起動できません: {e}", prog.display()));
+        let banner = String::from_utf8_lossy(&out.stderr).to_string()
+            + &String::from_utf8_lossy(&out.stdout);
+        assert!(banner.contains("OpenSSH"), "{}: {banner}", prog.display());
+    }
+}

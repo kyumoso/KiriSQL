@@ -501,3 +501,19 @@ pub fn append_history(entry: HistoryEntry) {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_credential_tests {
+    use super::*;
+
+    /// Windows の資格情報マネージャーに保存・取得・削除できることを確認する（CI の windows-latest で実行）
+    #[test]
+    fn password_roundtrip_in_credential_manager() {
+        let id = format!("kirisql-ci-test-{}", uuid::Uuid::new_v4());
+        let pwd = "p@ss;word'\"日本語";
+        assert!(keychain_set_password(&id, pwd), "保存に失敗");
+        assert_eq!(keychain_get_password(&id).as_deref(), Some(pwd));
+        keychain_delete_password(&id);
+        assert_eq!(keychain_get_password(&id), None);
+    }
+}
