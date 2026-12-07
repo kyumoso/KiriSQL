@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   BatchExecutionResponse,
@@ -20,6 +21,19 @@ export const api = {
   importLegacyProfiles: () => invoke<ConnectionProfile[]>("import_legacy_profiles"),
   saveProfiles: (profiles: ConnectionProfile[]) =>
     invoke<void>("save_profiles", { profiles }),
+  exportConnectionFile: (path: string, profiles: ConnectionProfile[]) =>
+    invoke<number>("export_connection_file", { path, profiles }),
+  readConnectionFile: (path: string) =>
+    invoke<ConnectionProfile[]>("read_connection_file", { path }),
+  takePendingOpenFiles: () => invoke<string[]>("take_pending_open_files"),
+  /** OS から .kiri ファイルを開くよう渡されたとき（macOS で起動中にダブルクリック等） */
+  onOpenKiriFiles: (cb: () => void): Promise<UnlistenFn> =>
+    listen("open-kiri-files", () => cb()),
+  /** ウィンドウへのファイルのドラッグ&ドロップ（ドロップされたパスを返す） */
+  onFileDrop: (cb: (paths: string[]) => void): Promise<UnlistenFn> =>
+    getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === "drop") cb(e.payload.paths);
+    }),
   loadHistory: () => invoke<HistoryEntry[]>("load_history"),
   connectDatabase: (profile: ConnectionProfile) =>
     invoke<SchemaSnapshot>("connect_database", { profile }),

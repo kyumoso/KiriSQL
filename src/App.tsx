@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { BindParamsModal } from "./components/BindParamsModal";
 import { ConnectionModal } from "./components/ConnectionModal";
+import { ConnectionExportModal, ConnectionImportModal } from "./components/ConnectionShareModals";
 import { CsvInsertModal } from "./components/CsvInsertModal";
 import { DataDiffModal } from "./components/DataDiffModal";
 import { DummyDataModal } from "./components/DummyDataModal";
@@ -29,6 +30,7 @@ import { StatusProvider, useSetStatus } from "./context/StatusContext";
 import { formatBasicSql } from "./excelClipboard";
 import { useAppMenu } from "./hooks/useAppMenu";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import { useConnectionSharing } from "./hooks/useConnectionSharing";
 import { useFileActions } from "./hooks/useFileActions";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useModals } from "./hooks/useModals";
@@ -81,6 +83,7 @@ const Workspace: React.FC = () => {
   const popups = usePopupMenus();
   const modals = useModals();
   const { checkForUpdates } = useAppUpdater();
+  const sharing = useConnectionSharing();
   const editorRef = useRef<SqlEditorHandle | null>(null);
 
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
@@ -235,6 +238,8 @@ const Workspace: React.FC = () => {
     },
     save_sql: () => files.saveSqlFile(),
     open_conn: () => modals.openModal("connections"),
+    import_conn: () => void sharing.pickImportFile(),
+    export_conn: () => sharing.openExport(),
     search_tables: openTableSearch,
     toggle_tree: layout.toggleSidebar,
     open_er: () => openErTab(),
@@ -515,8 +520,14 @@ const Workspace: React.FC = () => {
           onConnect={async (p) => {
             await connectAndBind(p);
           }}
+          onRequestImport={() => void sharing.pickImportFile()}
+          onRequestExport={(list, selectedIds) => sharing.openExport({ profiles: list, selectedIds })}
         />
       )}
+
+      {/* 接続設定ファイル (.kiri) の書き出し・読み込み（接続設定ダイアログより手前に出す） */}
+      {sharing.exportModalProps && <ConnectionExportModal {...sharing.exportModalProps} />}
+      {sharing.importModalProps && <ConnectionImportModal {...sharing.importModalProps} />}
 
       <TableSearchModal
         open={modals.isOpen("tableSearch")}
