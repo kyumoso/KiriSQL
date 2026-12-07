@@ -1389,6 +1389,12 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
 
                   <div className="er-tbl-scroll">
                     <table>
+                      <colgroup>
+                        <col className="er-col-name" />
+                        <col className="er-col-type" />
+                        <col className="er-col-null" />
+                        <col />
+                      </colgroup>
                       <thead>
                         <tr>
                           <th>列</th>
@@ -1403,7 +1409,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
                           const notes = [
                             c.isPrimaryKey ? "PK" : null,
                             fk
-                              ? `→ ${fk.pa}.${fk.rc}${fk.k === "inf" ? "（推定）" : ""}`
+                              ? `→\u00a0${fk.pa}.${fk.rc}${fk.k === "inf" ? "（推定）" : ""}`
                               : null,
                             c.defaultValue ? `既定 ${c.defaultValue}` : null,
                             c.logicalComment || null,
@@ -1411,7 +1417,9 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
                           return (
                             <tr key={c.name}>
                               <td className="er-mono">{c.name}</td>
-                              <td className="er-mono er-c">{c.dataType}</td>
+                              <td className="er-mono er-c" title={c.dataType}>
+                                {c.dataType}
+                              </td>
                               <td className="er-c">{c.isNullable ? "可" : ""}</td>
                               <td>
                                 {notes.map((n, i) => (
