@@ -2379,12 +2379,21 @@ body,
   fill: var(--er-frame);
 }
 
+/* Hit area only: never painted (visibility: hidden), still hit-tested via
+   pointer-events: stroke. Painting a transparent 11px stroke for every wire
+   doubled the GPU work of large diagrams. */
 .er-rel .er-hit {
   fill: none;
   stroke: transparent;
   stroke-width: 11;
+  visibility: hidden;
   pointer-events: stroke;
   cursor: help;
+}
+
+/* Zoomed far out the markers are sub-pixel; skip drawing them. */
+.er-stage.lod-low .er-rel .er-mk {
+  display: none;
 }
 
 .er-rel.inf .er-w {

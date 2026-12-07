@@ -7,6 +7,15 @@ import {
   inferErRelations,
 } from "../schemaDocExport";
 import type { IndexMeta, TableMeta } from "../types";
+import {
+  ER_MARKER_MIN_ZOOM,
+  ER_REBUILD_DEBOUNCE_MS,
+  isSameErLayout,
+  roundCoord,
+  type CardBox,
+  type ErLayoutGeom,
+  type WireGeom,
+} from "./erLayoutGeom";
 
 interface ErDiagramPaneProps {
   dbName: string;
@@ -28,23 +37,6 @@ interface ErRel {
   rc: string;
   nn: boolean;
   why: string;
-}
-
-interface CardBox {
-  l: number;
-  r: number;
-  t: number;
-  b: number;
-  c: number;
-}
-
-interface WireGeom {
-  idx: number;
-  k: "fk" | "inf";
-  d: string;
-  mkPath: string;
-  circle: { cx: number; cy: number } | null;
-  tip: string;
 }
 
 const MIN_Z = 0.14;
@@ -88,12 +80,12 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [hoverFocus, setHoverFocus] = useState<{ t?: string; r?: number } | null>(null);
 
-  const [layoutGeom, setLayoutGeom] = useState<{
-    wires: WireGeom[];
-    boxes: Record<string, CardBox>;
-    dgW: number;
-    dgH: number;
-  }>({ wires: [], boxes: {}, dgW: 1200, dgH: 800 });
+  const [layoutGeom, setLayoutGeom] = useState<ErLayoutGeom>({
+    wires: [],
+    boxes: {},
+    dgW: 1200,
+    dgH: 800,
+  });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -250,6 +242,9 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     const { x, y, zoom } = viewRef.current;
     if (stageRef.current) {
       stageRef.current.style.transform = `translate(${x}px,${y}px) scale(${zoom})`;
+      // Hide tiny markers when zoomed out: fewer strokes for WebKit to repaint.
+      // (Toggled here, not via React, so zooming does not re-render the diagram.)
+      stageRef.current.classList.toggle("lod-low", zoom < ER_MARKER_MIN_ZOOM);
     }
     if (zoomLabelRef.current) {
       zoomLabelRef.current.textContent = `${Math.round(zoom * 100)}%`;
@@ -336,10 +331,10 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       if (!el) continue;
       const r = el.getBoundingClientRect();
       B[id] = {
-        l: (r.left - R.left) / z,
-        r: (r.right - R.left) / z,
-        t: (r.top - R.top) / z,
-        b: (r.bottom - R.top) / z,
+        l: roundCoord((r.left - R.left) / z),
+        r: roundCoord((r.right - R.left) / z),
+        t: roundCoord((r.top - R.top) / z),
+        b: roundCoord((r.bottom - R.top) / z),
         c: colIdx,
       };
     }
@@ -352,7 +347,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const li = el.querySelector(`li[data-c="${cssEsc(colName)}"]`);
       if (!li) return null;
       const r = li.getBoundingClientRect();
-      return (r.top - R.top + r.height / 2) / z;
+      return roundCoord((r.top - R.top + r.height / 2) / z);
     };
 
     interface Endpoint {
@@ -410,7 +405,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const bx = B[list[0].id];
       const h = bx.b - bx.t;
       list.forEach((ep, j) => {
-        ep.y = bx.t + (h * (j + 1)) / (list.length + 1);
+        ep.y = roundCoord(bx.t + (h * (j + 1)) / (list.length + 1));
       });
     }
 
@@ -445,7 +440,9 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip };
     });
 
-    setLayoutGeom({ wires, boxes: B, dgW, dgH });
+    const next: ErLayoutGeom = { wires, boxes: B, dgW, dgH };
+    // Skip identical layouts: re-rendering thousands of wires forces a full repaint.
+    setLayoutGeom((prev) => (isSameErLayout(prev, next) ? prev : next));
 
     if (!didInitialFitRef.current && viewportRef.current && viewportRef.current.clientWidth > 0) {
       didInitialFitRef.current = true;
@@ -464,19 +461,32 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     const wrap = viewportRef.current;
     if (!dg || !wrap) return;
     let rafId = 0;
-    const ro = new ResizeObserver(() => {
+    let rebuildTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRebuild = () => {
+      clearTimeout(rebuildTimer);
+      rebuildTimer = setTimeout(measureAndBuildWires, ER_REBUILD_DEBOUNCE_MS);
+    };
+    // Wire geometry is in diagram coordinates, so it only depends on the diagram's
+    // own size. Resizing the window only moves the minimap viewport rectangle;
+    // rebuilding every wire on each resize frame made WebKit's GPU process hang
+    // (blank window) when all schemas were shown.
+    const dgObserver = new ResizeObserver(scheduleRebuild);
+    const viewportObserver = new ResizeObserver(() => {
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
-        measureAndBuildWires();
+        if (!didInitialFitRef.current) scheduleRebuild();
+        else updateMinimapVp();
       });
     });
-    ro.observe(dg);
-    ro.observe(wrap);
+    dgObserver.observe(dg);
+    viewportObserver.observe(wrap);
     return () => {
       cancelAnimationFrame(rafId);
-      ro.disconnect();
+      clearTimeout(rebuildTimer);
+      dgObserver.disconnect();
+      viewportObserver.disconnect();
     };
-  }, [measureAndBuildWires]);
+  }, [measureAndBuildWires, updateMinimapVp]);
 
   // Wheel pan & Ctrl/Cmd+wheel zoom (non-passive)
   useEffect(() => {
