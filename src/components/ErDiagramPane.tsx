@@ -6,6 +6,7 @@ import {
   generateInteractiveErHtml,
   inferErRelations,
 } from "../schemaDocExport";
+import { columnEdges, orthoLaneXs } from "../erRouting";
 import type { IndexMeta, TableMeta } from "../types";
 
 interface ErDiagramPaneProps {
@@ -427,34 +428,32 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     }
 
     const X = (ep: Endpoint) => (ep.s > 0 ? B[ep.id].r : B[ep.id].l);
-    const wires: WireGeom[] = geo.map(({ rel, ea, eb }) => {
+    // 線は曲線ではなく直角に折れる線にする（どのカードにつながるかを追いやすくする）
+    const { colL, colR } = columnEdges(Object.values(B));
+    const laneXs = orthoLaneXs(
+      geo.map(({ eb }) => ({
+        parentCol: B[eb.id].c,
+        parentSide: eb.s,
+        parentY: eb.y ?? 0,
+        parentId: eb.id,
+      })),
+      colL,
+      colR
+    );
+    const wires: WireGeom[] = geo.map(({ rel, ea, eb }, i) => {
       const x1 = X(ea);
       const y1 = ea.y ?? 0;
       const x2 = X(eb);
       const y2 = eb.y ?? 0;
       const s1 = ea.s;
       const s2 = eb.s;
-      const M = 18;
-      const p1 = x1 + s1 * M;
-      const p2 = x2 + s2 * M;
-      let d: string;
-      let c1: number;
-      let c2: number;
-      if (s1 === s2) {
-        const k = s1 * (30 + Math.abs(y2 - y1) * 0.1);
-        c1 = p1 + k;
-        c2 = p2 + k;
-      } else {
-        const dx = Math.max(28, Math.abs(p2 - p1) * 0.45);
-        c1 = p1 + s1 * dx;
-        c2 = p2 + s2 * dx;
-      }
-      d = `M${x1},${y1}H${p1}C${c1},${y1} ${c2},${y2} ${p2},${y2}H${x2}`;
+      const lx = laneXs[i];
+      const d = `M${x1},${y1}H${lx}V${y2}H${x2}`;
       const PAD = 20;
       const bx: [number, number, number, number] = [
-        Math.min(x1, x2, p1, p2, c1, c2) - PAD,
+        Math.min(x1, x2, lx) - PAD,
         Math.min(y1, y2) - PAD,
-        Math.max(x1, x2, p1, p2, c1, c2) + PAD,
+        Math.max(x1, x2, lx) + PAD,
         Math.max(y1, y2) + PAD,
       ];
       const mkPath =

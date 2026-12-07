@@ -614,11 +614,17 @@ function draw(){
   const grp={};eps.filter(e=>e.y==null).forEach(e=>{(grp[e.id+'|'+e.s]??=[]).push(e)});
   for(const k in grp){const g=grp[k].sort((p,q)=>p.o-q.o),bx=B[g[0].id],h=bx.b-bx.t;g.forEach((e,j)=>{e.y=bx.t+h*(j+1)/(g.length+1)})}
   const X=e=>e.s>0?B[e.id].r:B[e.id].l;
+  // 直角の線: 縦線は親カード横の列のすき間に置き、同じ親の同じ行へ向かう線は同じレーンにまとめる（src/erRouting.ts と同じ考え方）
+  const cL=[],cR=[];for(const id in B){const b=B[id];cL[b.c]=cL[b.c]===undefined?b.l:Math.min(cL[b.c],b.l);cR[b.c]=cR[b.c]===undefined?b.r:Math.max(cR[b.c],b.r)}
+  for(let i=0;i<cL.length;i++)if(cL[i]===undefined){cL[i]=cR[i]=i>0?cR[i-1]:0}
+  const nC=cL.length,gapOf=e=>e.s>0?B[e.id].c:B[e.id].c-1,keyOf=e=>gapOf(e)+'#'+e.id+'|'+e.s+'|'+e.y,lanes={},laneX={};
+  geo.forEach(({eb})=>{const g=gapOf(eb);(lanes[g]??={})[keyOf(eb)]=eb});
+  for(const gs in lanes){const g=+gs,lf=g>=0?cR[g]:cL[0]-76,rt=g+1<nC?cL[g+1]:cR[nC-1]+76;let a=lf+22,b=rt-22;if(b<a)a=b=(lf+rt)/2;
+    const ks=Object.keys(lanes[g]).sort((p,q)=>lanes[g][q].s-lanes[g][p].s||lanes[g][p].y-lanes[g][q].y),n=ks.length,sp=n>1?Math.min(8,(b-a)/(n-1)):0,m=(a+b)/2;
+    ks.forEach((k,j)=>{laneX[k]=Math.round((m+(j-(n-1)/2)*sp)*2)/2})}
   svg.innerHTML=geo.map(({i,x,ea,eb})=>{
-    const x1=X(ea),y1=ea.y,x2=X(eb),y2=eb.y,s1=ea.s,s2=eb.s,M=18,p1=x1+s1*M,p2=x2+s2*M;
-    let d;
-    if(s1===s2){const k=s1*(30+Math.abs(y2-y1)*.1);d='M'+x1+','+y1+'H'+p1+'C'+(p1+k)+','+y1+' '+(p2+k)+','+y2+' '+p2+','+y2+'H'+x2}
-    else{const dx=Math.max(28,Math.abs(p2-p1)*.45);d='M'+x1+','+y1+'H'+p1+'C'+(p1+s1*dx)+','+y1+' '+(p2+s2*dx)+','+y2+' '+p2+','+y2+'H'+x2}
+    const x1=X(ea),y1=ea.y,x2=X(eb),y2=eb.y,s1=ea.s,s2=eb.s,lx=laneX[keyOf(eb)];
+    const d='M'+x1+','+y1+'H'+lx+'V'+y2+'H'+x2;
     const mk='<path class="mk" d="M'+(x1+s1*11)+','+y1+'L'+x1+','+(y1-5.5)+'M'+(x1+s1*11)+','+y1+'L'+x1+','+(y1+5.5)+'M'+(x2+s2*5)+','+(y2-5)+'v10'+(x.nn?'M'+(x2+s2*9)+','+(y2-5)+'v10':'')+'"/>'+(x.nn?'':'<circle class="mk" cx="'+(x2+s2*14)+'" cy="'+y2+'" r="3.2"/>');
     const tip=x.ch+'.'+(x.col??'?')+' → '+x.pa+'.'+x.rc+(x.k==='inf'?'（推定'+(x.why?'：'+x.why:'')+'）':'');
     return '<g class="rel'+(x.k==='inf'?' inf':'')+'" data-i="'+i+'"><path class="w" d="'+d+'"/>'+mk+'<path class="hit" d="'+d+'"><title>'+esc(tip)+'</title></path></g>';
