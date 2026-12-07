@@ -8,6 +8,10 @@ use crate::sql_utils::{
     resolve_error_location, split_statements_with_spans_for_engine, sql_command_preview,
     validate_read_only_sql_for_engine, StatementSpan,
 };
+use crate::sql_utils::{
+    detect_session_read_only_change, is_read_only_transaction_error, session_read_only_sql,
+    SESSION_READ_ONLY_VIA_SQL_BLOCKED,
+};
 use crate::ssh::SshTunnelGuard;
 use crate::storage;
 use chrono::Local;
@@ -1980,6 +1984,79 @@ async fn build_pg_table_ddl(pool: &PgPool, schema: &str, table_name: &str) -> St
     format!("CREATE TABLE {fq} (\n{}\n);", defs.join(",\n"))
 }
 
+fn blocked_result(msg: &str) -> QueryResult {
+    QueryResult {
+        columns: Vec::new(),
+        rows: Vec::new(),
+        affected_rows: None,
+        status_message: msg.to_string(),
+        execution_time_ms: 0.0,
+        is_error: true,
+        truncated: false,
+    }
+}
+
+const RO_TX_RESET_OK: &str = "\n※ 保護ロックは OFF ですが、このタブの接続が読み取り専用になっていました（以前に SET SESSION TRANSACTION READ ONLY などを実行した可能性があります）。接続を読み書き可能に戻したので、もう一度実行してください。";
+const RO_TX_RESET_NG: &str = "\n※ 保護ロックは OFF ですが、このタブの接続が読み取り専用トランザクション中です（START TRANSACTION READ ONLY など）。ROLLBACK または COMMIT でトランザクションを終えてから再実行してください。解消しない場合はタブを閉じて開き直すか、再接続してください。";
+
+/// タブ固定の MySQL 接続で 1 文を実行する。保護ロックの状態 (`lock_on`) と接続の実状態を一致させる:
+/// - ロック OFF でセッションを読み取り専用にする SQL はブロックする
+/// - ロック OFF なのに「READ ONLY transaction」エラーが出たら、接続を READ WRITE に戻して案内を付ける
+pub(crate) async fn run_pinned_mysql_statement(
+    pinned: &mut PinnedMysqlConn,
+    sql: &str,
+    max_rows: Option<usize>,
+    lock_on: bool,
+) -> QueryResult {
+    if !lock_on && detect_session_read_only_change(sql, &DbEngine::Mysql) == Some(true) {
+        return blocked_result(SESSION_READ_ONLY_VIA_SQL_BLOCKED);
+    }
+    let mut r = execute_raw_mysql(&mut pinned.conn, sql, max_rows).await;
+    if !r.is_error {
+        update_tx_state_from_sql(sql, &mut pinned.in_transaction);
+    } else if !lock_on && is_read_only_transaction_error(&r.status_message) {
+        // READ ONLY で始めたトランザクション中はセッション設定を変えても解消しないので、終了を案内する
+        let reset_ok = !pinned.in_transaction
+            && sqlx::Executor::execute(
+                &mut pinned.conn,
+                session_read_only_sql(&DbEngine::Mysql, false),
+            )
+            .await
+            .is_ok();
+        r.status_message
+            .push_str(if reset_ok { RO_TX_RESET_OK } else { RO_TX_RESET_NG });
+    }
+    r
+}
+
+/// PostgreSQL 版。挙動は [`run_pinned_mysql_statement`] と同じ。
+pub(crate) async fn run_pinned_pg_statement(
+    pinned: &mut PinnedPgConn,
+    sql: &str,
+    max_rows: Option<usize>,
+    lock_on: bool,
+) -> QueryResult {
+    if !lock_on && detect_session_read_only_change(sql, &DbEngine::Postgresql) == Some(true) {
+        return blocked_result(SESSION_READ_ONLY_VIA_SQL_BLOCKED);
+    }
+    let mut r = execute_raw_pg(&mut pinned.conn, sql, max_rows).await;
+    if !r.is_error {
+        update_tx_state_from_sql(sql, &mut pinned.in_transaction);
+    } else if !lock_on && is_read_only_transaction_error(&r.status_message) {
+        // READ ONLY で始めたトランザクション中はセッション設定を変えても解消しないので、終了を案内する
+        let reset_ok = !pinned.in_transaction
+            && sqlx::Executor::execute(
+                &mut pinned.conn,
+                session_read_only_sql(&DbEngine::Postgresql, false),
+            )
+            .await
+            .is_ok();
+        r.status_message
+            .push_str(if reset_ok { RO_TX_RESET_OK } else { RO_TX_RESET_NG });
+    }
+    r
+}
+
 async fn open_fresh_tab_mysql_conn(
     opts: &MySqlConnectOptions,
     active_schema: &str,
@@ -1994,9 +2071,9 @@ async fn open_fresh_tab_mysql_conn(
         let use_sql = format!("USE `{esc}`;");
         let _ = sqlx::Executor::execute(&mut conn, use_sql.as_str()).await;
     }
-    if is_ro {
-        let _ = sqlx::Executor::execute(&mut conn, "SET SESSION TRANSACTION READ ONLY;").await;
-    }
+    // 保護ロックの状態をタブ接続に明示的に反映する。OFF のときも READ WRITE を明示し、
+    // サーバー側の既定値 (transaction_read_only = ON など) に引きずられないようにする。
+    let _ = sqlx::Executor::execute(&mut conn, session_read_only_sql(&DbEngine::Mysql, is_ro)).await;
     Ok(conn)
 }
 
@@ -2057,13 +2134,11 @@ async fn open_fresh_tab_pg_conn(
         let sp_sql = format!("SET search_path TO \"{esc}\";");
         let _ = sqlx::Executor::execute(&mut conn, sp_sql.as_str()).await;
     }
-    if is_ro {
-        let _ = sqlx::Executor::execute(
-            &mut conn,
-            "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;",
-        )
-        .await;
-    }
+    let _ = sqlx::Executor::execute(
+        &mut conn,
+        session_read_only_sql(&DbEngine::Postgresql, is_ro),
+    )
+    .await;
     Ok(conn)
 }
 
@@ -2308,12 +2383,9 @@ pub async fn execute_sql_batch(
             })
         } else if let Some(ref m_arc) = pinned_mysql {
             let mut guard = m_arc.lock().await;
-            let fut = execute_raw_mysql(&mut guard.conn, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+            let fut = run_pinned_mysql_statement(&mut guard, &span.statement, Some(MAX_QUERY_RESULT_ROWS), is_read_only);
             tokio::select! {
                 r = fut => {
-                    if !r.is_error {
-                        update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                    }
                     in_transaction = guard.in_transaction;
                     Some(r)
                 }
@@ -2323,12 +2395,9 @@ pub async fn execute_sql_batch(
             }
         } else if let Some(ref p_arc) = pinned_pg {
             let mut guard = p_arc.lock().await;
-            let fut = execute_raw_pg(&mut guard.conn, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+            let fut = run_pinned_pg_statement(&mut guard, &span.statement, Some(MAX_QUERY_RESULT_ROWS), is_read_only);
             tokio::select! {
                 r = fut => {
-                    if !r.is_error {
-                        update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                    }
                     in_transaction = guard.in_transaction;
                     Some(r)
                 }
@@ -2716,18 +2785,10 @@ pub async fn execute_sql_files_batch(
                     Ok(()) => {
                         if let Some(ref m_arc) = pinned_mysql {
                             let mut guard = m_arc.lock().await;
-                            let r = execute_raw_mysql(&mut guard.conn, &span.statement, None).await;
-                            if !r.is_error {
-                                update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                            }
-                            r
+                            run_pinned_mysql_statement(&mut guard, &span.statement, None, is_read_only).await
                         } else if let Some(ref p_arc) = pinned_pg {
                             let mut guard = p_arc.lock().await;
-                            let r = execute_raw_pg(&mut guard.conn, &span.statement, None).await;
-                            if !r.is_error {
-                                update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                            }
-                            r
+                            run_pinned_pg_statement(&mut guard, &span.statement, None, is_read_only).await
                         } else {
                             let sess = arc.lock().await;
                             run_driver_sql(&sess.driver, &span.statement).await
@@ -2745,18 +2806,10 @@ pub async fn execute_sql_files_batch(
                 }
             } else if let Some(ref m_arc) = pinned_mysql {
                 let mut guard = m_arc.lock().await;
-                let r = execute_raw_mysql(&mut guard.conn, &span.statement, None).await;
-                if !r.is_error {
-                    update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                }
-                r
+                run_pinned_mysql_statement(&mut guard, &span.statement, None, is_read_only).await
             } else if let Some(ref p_arc) = pinned_pg {
                 let mut guard = p_arc.lock().await;
-                let r = execute_raw_pg(&mut guard.conn, &span.statement, None).await;
-                if !r.is_error {
-                    update_tx_state_from_sql(&span.statement, &mut guard.in_transaction);
-                }
-                r
+                run_pinned_pg_statement(&mut guard, &span.statement, None, is_read_only).await
             } else {
                 let sess = arc.lock().await;
                 run_driver_sql(&sess.driver, &span.statement).await
@@ -3314,4 +3367,122 @@ pub async fn generate_sql_dump(
         tables.len(),
         total_rows
     ))
+}
+
+/// 実 DB を使う再現テスト。接続先は環境変数で与え、未設定ならスキップする（本番 DB には向けないこと）。
+///   KIRISQL_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/kiri_test
+///   KIRISQL_TEST_PG_URL=postgres://user:pass@127.0.0.1:5432/kiri_test
+#[cfg(test)]
+mod read_only_session_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    async fn mysql_conn(is_ro: bool) -> Option<PinnedMysqlConn> {
+        let url = std::env::var("KIRISQL_TEST_MYSQL_URL").ok()?;
+        let opts = MySqlConnectOptions::from_str(&url).expect("invalid KIRISQL_TEST_MYSQL_URL");
+        let conn = open_fresh_tab_mysql_conn(&opts, "", is_ro).await.expect("connect");
+        Some(PinnedMysqlConn { conn, in_transaction: false })
+    }
+
+    async fn pg_conn(is_ro: bool) -> Option<PinnedPgConn> {
+        let url = std::env::var("KIRISQL_TEST_PG_URL").ok()?;
+        let opts = PgConnectOptions::from_str(&url).expect("invalid KIRISQL_TEST_PG_URL");
+        let conn = open_fresh_tab_pg_conn(&opts, "", is_ro).await.expect("connect");
+        Some(PinnedPgConn { conn, in_transaction: false })
+    }
+
+    #[tokio::test]
+    async fn mysql_update_recovers_from_leftover_read_only_session() {
+        let Some(mut c) = mysql_conn(false).await else {
+            eprintln!("KIRISQL_TEST_MYSQL_URL 未設定のためスキップ");
+            return;
+        };
+        let setup = [
+            "DROP TABLE IF EXISTS kiri_ro_test",
+            "CREATE TABLE kiri_ro_test (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO kiri_ro_test VALUES (1, 0)",
+        ];
+        for sql in setup {
+            let r = run_pinned_mysql_statement(&mut c, sql, None, false).await;
+            assert!(!r.is_error, "{sql}: {}", r.status_message);
+        }
+        let upd = "UPDATE kiri_ro_test SET v = v + 1 WHERE id = 1";
+
+        // 1) 再現: 修正前のアプリでは通ってしまっていた READ ONLY のセッション設定が接続に残っている状態
+        let r = execute_raw_mysql(&mut c.conn, "SET SESSION TRANSACTION READ ONLY", None).await;
+        assert!(!r.is_error, "{}", r.status_message);
+        let r = run_pinned_mysql_statement(&mut c, upd, None, false).await;
+        assert!(r.is_error);
+        assert!(r.status_message.contains("1792"), "{}", r.status_message);
+        assert!(r.status_message.contains("読み書き可能に戻した"), "{}", r.status_message);
+        // 自動で READ WRITE に戻っているので、再実行すれば通る
+        let r = run_pinned_mysql_statement(&mut c, upd, None, false).await;
+        assert!(!r.is_error, "{}", r.status_message);
+
+        // 2) 保護ロック OFF のままセッションを読み取り専用にする SQL はブロックされ、UPDATE はそのまま通る
+        let r = run_pinned_mysql_statement(&mut c, "SET SESSION TRANSACTION READ ONLY;", None, false).await;
+        assert!(r.is_error);
+        assert_eq!(r.status_message, SESSION_READ_ONLY_VIA_SQL_BLOCKED);
+        let r = run_pinned_mysql_statement(&mut c, upd, None, false).await;
+        assert!(!r.is_error, "{}", r.status_message);
+
+        // 3) START TRANSACTION READ ONLY 中は ROLLBACK を案内し、終了後は通る
+        assert!(!run_pinned_mysql_statement(&mut c, "START TRANSACTION READ ONLY", None, false).await.is_error);
+        assert!(c.in_transaction);
+        let r = run_pinned_mysql_statement(&mut c, upd, None, false).await;
+        assert!(r.is_error);
+        assert!(r.status_message.contains("ROLLBACK"), "{}", r.status_message);
+        assert!(!run_pinned_mysql_statement(&mut c, "ROLLBACK", None, false).await.is_error);
+        let r = run_pinned_mysql_statement(&mut c, upd, None, false).await;
+        assert!(!r.is_error, "{}", r.status_message);
+
+        let _ = run_pinned_mysql_statement(&mut c, "DROP TABLE kiri_ro_test", None, false).await;
+    }
+
+    #[tokio::test]
+    async fn mysql_lock_on_connection_stays_read_only() {
+        let Some(mut c) = mysql_conn(true).await else {
+            eprintln!("KIRISQL_TEST_MYSQL_URL 未設定のためスキップ");
+            return;
+        };
+        // ロック ON の接続は DB 側でも書き込みを拒否し、自動で READ WRITE に戻したりしない
+        for _ in 0..2 {
+            let r = run_pinned_mysql_statement(&mut c, "CREATE TABLE kiri_ro_lock_test (id INT)", None, true).await;
+            assert!(r.is_error);
+            assert!(r.status_message.contains("1792"), "{}", r.status_message);
+            assert!(!r.status_message.contains("読み書き可能に戻した"), "{}", r.status_message);
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_update_recovers_from_leftover_read_only_session() {
+        let Some(mut c) = pg_conn(false).await else {
+            eprintln!("KIRISQL_TEST_PG_URL 未設定のためスキップ");
+            return;
+        };
+        for sql in [
+            "DROP TABLE IF EXISTS kiri_ro_test",
+            "CREATE TABLE kiri_ro_test (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO kiri_ro_test VALUES (1, 0)",
+        ] {
+            let r = run_pinned_pg_statement(&mut c, sql, None, false).await;
+            assert!(!r.is_error, "{sql}: {}", r.status_message);
+        }
+        let upd = "UPDATE kiri_ro_test SET v = v + 1 WHERE id = 1";
+
+        let r = execute_raw_pg(&mut c.conn, "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY", None).await;
+        assert!(!r.is_error, "{}", r.status_message);
+        let r = run_pinned_pg_statement(&mut c, upd, None, false).await;
+        assert!(r.is_error);
+        assert!(r.status_message.contains("読み書き可能に戻した"), "{}", r.status_message);
+        let r = run_pinned_pg_statement(&mut c, upd, None, false).await;
+        assert!(!r.is_error, "{}", r.status_message);
+
+        let r = run_pinned_pg_statement(&mut c, "SET default_transaction_read_only = on", None, false).await;
+        assert_eq!(r.status_message, SESSION_READ_ONLY_VIA_SQL_BLOCKED);
+        let r = run_pinned_pg_statement(&mut c, upd, None, false).await;
+        assert!(!r.is_error, "{}", r.status_message);
+
+        let _ = run_pinned_pg_statement(&mut c, "DROP TABLE kiri_ro_test", None, false).await;
+    }
 }
