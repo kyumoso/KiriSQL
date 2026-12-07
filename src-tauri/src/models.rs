@@ -125,6 +125,9 @@ pub struct SchemaSnapshot {
     #[serde(default)]
     pub triggers: Vec<TriggerMeta>,
     pub is_read_only: bool,
+    /// TLS に失敗し暗号化なしで接続している場合 true（UI で警告表示する）
+    #[serde(default)]
+    pub tls_disabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

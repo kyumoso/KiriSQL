@@ -45,13 +45,19 @@ import { CsvInsertModal } from "./components/CsvInsertModal";
 import { DataDiffModal } from "./components/DataDiffModal";
 import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
+import { BindParamsModal } from "./components/BindParamsModal";
+import { HistoryModal } from "./components/HistoryModal";
+import { PasswordPromptModal } from "./components/PasswordPromptModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane, type BatchStatusMeta } from "./components/ResultPane";
 import { SqlBatchRunModal } from "./components/SqlBatchRunModal";
 import { SqlCompareModal } from "./components/SqlCompareModal";
 import { SqlDumpModal } from "./components/SqlDumpModal";
+import { SqlSafetyModal } from "./components/SqlSafetyModal";
 import { SqlEditorPane, type SqlEditorHandle } from "./components/SqlEditorPane";
 import { TableEditorPane } from "./components/TableEditorPane";
+import { TableSearchModal } from "./components/TableSearchModal";
+import { useThemeMode } from "./hooks/useThemeMode";
 import { formatBasicSql } from "./excelClipboard";
 import { generateInteractiveErHtml, generateSchemaHtml, generateSchemaMarkdown } from "./schemaDocExport";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -120,16 +126,7 @@ function loadInitialTabs(): SqlTabDoc[] {
 }
 
 export const App: React.FC = () => {
-  const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
-    const saved = localStorage.getItem("kirisql.theme.v2");
-    return saved === "light" || saved === "dark" ? saved : "system";
-  });
-  const [osDark, setOsDark] = useState<boolean>(() =>
-    typeof window !== "undefined" && window.matchMedia
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false
-  );
-  const dark = themeMode === "system" ? osDark : themeMode === "dark";
+  const { themeMode, setThemeMode, dark } = useThemeMode();
   const [profiles, setProfiles] = useState<ConnectionProfile[]>([]);
   const [sessions, setSessions] = useState<Record<string, SchemaSnapshot>>({});
   const [connectingIds, setConnectingIds] = useState<Record<string, boolean>>({});
@@ -181,13 +178,6 @@ export const App: React.FC = () => {
 
   const [showConnModal, setShowConnModal] = useState<boolean>(false);
   const [showTableSearchModal, setShowTableSearchModal] = useState<boolean>(false);
-  const [tableSearchQuery, setTableSearchQuery] = useState<string>("");
-  const [tableSearchProfileId, setTableSearchProfileId] = useState<string>("__all__");
-  const [tableSearchSchema, setTableSearchSchema] = useState<string>("__all__");
-  const [tableSearchType, setTableSearchType] = useState<"all" | "TABLE" | "VIEW">("all");
-  const [tableSearchIndex, setTableSearchIndex] = useState<number>(0);
-  const tableSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const tableSearchListRef = useRef<HTMLDivElement | null>(null);
   const [showCsvModal, setShowCsvModal] = useState<boolean>(false);
   const [showBatchRunModal, setShowBatchRunModal] = useState<boolean>(false);
   const [showDumpModal, setShowDumpModal] = useState<boolean>(false);
@@ -232,7 +222,6 @@ export const App: React.FC = () => {
   const sessionPasswordsRef = useRef<Record<string, string>>({});
   const [pendingPwdPrompt, setPendingPwdPrompt] = useState<{
     profile: ConnectionProfile;
-    draft: string;
     resolve: (pwd: string | null) => void;
   } | null>(null);
 
@@ -244,22 +233,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!activeTabId && tabs[0]) setActiveTabId(tabs[0].id);
   }, [tabs, activeTabId]);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (ev: MediaQueryListEvent) => setOsDark(ev.matches);
-    setOsDark(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    try {
-      localStorage.setItem("kirisql.theme.v2", themeMode);
-    } catch {}
-  }, [dark, themeMode]);
 
   // Persist SQL tabs automatically (debounced + size-capped + QuotaExceededError-safe)
   useEffect(() => {
@@ -299,9 +272,7 @@ export const App: React.FC = () => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         closeAllPopups();
-        setTableSearchIndex(0);
         setShowTableSearchModal(true);
-        window.setTimeout(() => tableSearchInputRef.current?.focus(), 0);
       } else if (e.key === "F12") {
         e.preventDefault();
         setSidebarVisible((v) => !v);
@@ -433,7 +404,7 @@ export const App: React.FC = () => {
   const requestPasswordForProfile = useCallback(
     (profile: ConnectionProfile): Promise<string | null> =>
       new Promise((resolve) => {
-        setPendingPwdPrompt({ profile, draft: "", resolve });
+        setPendingPwdPrompt({ profile, resolve });
       }),
     []
   );
@@ -470,7 +441,10 @@ export const App: React.FC = () => {
         }));
         updateActiveTab({ boundProfileId: profile.id });
         setStatusMessage(
-          `${profile.name} へ接続完了 — テーブル ${snap.tables.length} 件を取得しました。`
+          `${profile.name} へ接続完了 — テーブル ${snap.tables.length} 件を取得しました。` +
+            (snap.tlsDisabled
+              ? "【注意】TLS に失敗したため暗号化なしで接続しています。"
+              : "")
         );
         return snap;
       } catch (e) {
@@ -1015,154 +989,13 @@ export const App: React.FC = () => {
   };
 
   const openTableSearchModal = useCallback(() => {
-    setTableSearchIndex(0);
     setShowTableSearchModal(true);
-    window.setTimeout(() => tableSearchInputRef.current?.focus(), 0);
   }, []);
 
   const connectedProfiles = useMemo(
     () => profiles.filter((p) => !!sessions[p.id]),
     [profiles, sessions]
   );
-
-  const tableSearchSchemas = useMemo(() => {
-    const set = new Set<string>();
-    for (const prof of connectedProfiles) {
-      if (tableSearchProfileId !== "__all__" && prof.id !== tableSearchProfileId) continue;
-      const snap = sessions[prof.id];
-      if (!snap) continue;
-      for (const sc of snap.availableSchemas) set.add(sc);
-      for (const t of snap.tables) {
-        const sc = t.schema || snap.activeSchema;
-        if (sc) set.add(sc);
-      }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [connectedProfiles, sessions, tableSearchProfileId]);
-
-  const tableSearchResult = useMemo(() => {
-    const tokens = tableSearchQuery
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    type Hit = {
-      profile: ConnectionProfile;
-      schema: string;
-      table: TableMeta;
-      score: number;
-      matchedCols: string[];
-    };
-    const hits: Hit[] = [];
-    for (const prof of connectedProfiles) {
-      if (tableSearchProfileId !== "__all__" && prof.id !== tableSearchProfileId) continue;
-      const snap = sessions[prof.id];
-      if (!snap) continue;
-      const profLow = prof.name.toLowerCase();
-      const isActiveProf = prof.id === activeProfile?.id;
-      for (const tbl of snap.tables) {
-        const isView = tbl.tableType === "VIEW";
-        if (tableSearchType === "TABLE" && isView) continue;
-        if (tableSearchType === "VIEW" && !isView) continue;
-        const sc = tbl.schema || snap.activeSchema || "";
-        if (tableSearchSchema !== "__all__" && sc !== tableSearchSchema) continue;
-
-        const nameLow = tbl.name.toLowerCase();
-        const fullLow = sc ? `${sc.toLowerCase()}.${nameLow}` : nameLow;
-        const logicLow = (tbl.logicalComment ?? "").toLowerCase();
-
-        if (tokens.length === 0) {
-          const baseScore = (isActiveProf ? 20 : 0) + (sc === snap.activeSchema ? 10 : 0);
-          hits.push({ profile: prof, schema: sc, table: tbl, score: baseScore, matchedCols: [] });
-          continue;
-        }
-
-        let score = 0;
-        let allMatched = true;
-        const colHitSet = new Set<string>();
-        for (const tok of tokens) {
-          if (nameLow === tok || fullLow === tok) {
-            score += 100;
-          } else if (nameLow.startsWith(tok)) {
-            score += 80;
-          } else if (nameLow.includes(tok)) {
-            score += 60;
-          } else if (fullLow.includes(tok)) {
-            score += 50;
-          } else if (logicLow.includes(tok)) {
-            score += 45;
-          } else if (profLow.includes(tok)) {
-            score += 25;
-          } else {
-            let colMatched = false;
-            for (const c of tbl.columns) {
-              const cnLow = c.name.toLowerCase();
-              const clLow = (c.logicalComment ?? "").toLowerCase();
-              if (cnLow.includes(tok) || clLow.includes(tok)) {
-                colMatched = true;
-                if (colHitSet.size < 3) {
-                  colHitSet.add(c.logicalComment ? `${c.name}(${c.logicalComment})` : c.name);
-                }
-              }
-            }
-            if (colMatched) {
-              score += 20;
-            } else {
-              allMatched = false;
-              break;
-            }
-          }
-        }
-        if (!allMatched) continue;
-        if (isActiveProf) score += 5;
-        if (sc === snap.activeSchema) score += 3;
-        hits.push({
-          profile: prof,
-          schema: sc,
-          table: tbl,
-          score,
-          matchedCols: Array.from(colHitSet),
-        });
-      }
-    }
-    hits.sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.schema.localeCompare(b.schema) ||
-        a.table.name.localeCompare(b.table.name)
-    );
-    return { total: hits.length, items: hits.slice(0, 300) };
-  }, [
-    activeProfile?.id,
-    connectedProfiles,
-    sessions,
-    tableSearchProfileId,
-    tableSearchQuery,
-    tableSearchSchema,
-    tableSearchType,
-  ]);
-
-  useEffect(() => {
-    if (tableSearchSchema !== "__all__" && !tableSearchSchemas.includes(tableSearchSchema)) {
-      setTableSearchSchema("__all__");
-    }
-  }, [tableSearchSchema, tableSearchSchemas]);
-
-  useEffect(() => {
-    setTableSearchIndex((idx) =>
-      tableSearchResult.items.length === 0
-        ? 0
-        : Math.min(idx, tableSearchResult.items.length - 1)
-    );
-  }, [tableSearchResult.items.length]);
-
-  useEffect(() => {
-    if (!showTableSearchModal) return;
-    const el = tableSearchListRef.current?.querySelector(".ts-row.active");
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: "nearest" });
-    }
-  }, [showTableSearchModal, tableSearchIndex]);
 
   const handleCheckUpdates = useCallback(async (silent = false) => {
     if (!silent) {
@@ -2747,248 +2580,16 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showTableSearchModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowTableSearchModal(false)}
-        >
-          <div
-            className="modal-card table-search-modal"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setTableSearchIndex((i) =>
-                  tableSearchResult.items.length === 0
-                    ? 0
-                    : Math.min(tableSearchResult.items.length - 1, i + 1)
-                );
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setTableSearchIndex((i) => Math.max(0, i - 1));
-              } else if (e.key === "Enter") {
-                const hit = tableSearchResult.items[tableSearchIndex];
-                if (!hit) return;
-                e.preventDefault();
-                if (e.shiftKey) {
-                  handleOpenSelectTab(hit.profile.id, hit.table);
-                } else {
-                  handleOpenTableEditorTab(hit.profile.id, hit.table);
-                }
-                setShowTableSearchModal(false);
-              }
-            }}
-          >
-            <div className="modal-header">
-              <h3>全スキーマからテーブルを検索</h3>
-              <button
-                className="icon-mini-btn"
-                onClick={() => setShowTableSearchModal(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="ts-input-bar">
-              <Search size={15} className="ico-blue" />
-              <input
-                ref={tableSearchInputRef}
-                type="text"
-                autoFocus
-                value={tableSearchQuery}
-                onChange={(e) => {
-                  setTableSearchQuery(e.target.value);
-                  setTableSearchIndex(0);
-                }}
-                placeholder="テーブル名・スキーマ.テーブル・論理名・カラム名で検索 (スペース区切りAND対応)"
-              />
-              {tableSearchQuery && (
-                <button
-                  className="icon-mini-btn"
-                  title="クリア"
-                  onClick={() => {
-                    setTableSearchQuery("");
-                    setTableSearchIndex(0);
-                    tableSearchInputRef.current?.focus();
-                  }}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            <div className="ts-filter-bar">
-              <select
-                value={tableSearchProfileId}
-                onChange={(e) => {
-                  setTableSearchProfileId(e.target.value);
-                  setTableSearchSchema("__all__");
-                  setTableSearchIndex(0);
-                }}
-                title="接続DBで絞り込み"
-              >
-                <option value="__all__">
-                  すべての接続中DB ({connectedProfiles.length})
-                </option>
-                {connectedProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={tableSearchSchema}
-                onChange={(e) => {
-                  setTableSearchSchema(e.target.value);
-                  setTableSearchIndex(0);
-                }}
-                title="スキーマで絞り込み"
-              >
-                <option value="__all__">
-                  すべてのスキーマ ({tableSearchSchemas.length})
-                </option>
-                {tableSearchSchemas.map((sc) => (
-                  <option key={sc} value={sc}>
-                    {sc}
-                  </option>
-                ))}
-              </select>
-              <div className="seg-group">
-                {([
-                  ["all", "すべて"],
-                  ["TABLE", "テーブル"],
-                  ["VIEW", "ビュー"],
-                ] as const).map(([val, lbl]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    className={tableSearchType === val ? "active" : ""}
-                    onClick={() => {
-                      setTableSearchType(val);
-                      setTableSearchIndex(0);
-                    }}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-              <span className="ts-count">
-                {tableSearchResult.total > tableSearchResult.items.length
-                  ? `${tableSearchResult.items.length} / ${tableSearchResult.total} 件表示`
-                  : `${tableSearchResult.total} 件`}
-              </span>
-            </div>
-            <div className="ts-list" ref={tableSearchListRef}>
-              {connectedProfiles.length === 0 ? (
-                <div className="inspector-empty">
-                  <p>接続中のデータベースがありません。</p>
-                  <button
-                    className="btn-primary"
-                    onClick={() => {
-                      setShowTableSearchModal(false);
-                      setShowConnModal(true);
-                    }}
-                  >
-                    データベース接続設定を開く
-                  </button>
-                </div>
-              ) : tableSearchResult.items.length === 0 ? (
-                <div className="inspector-empty">
-                  条件に一致するテーブルが見つかりませんでした。
-                </div>
-              ) : (
-                tableSearchResult.items.map((hit, idx) => {
-                  const isActive = idx === tableSearchIndex;
-                  return (
-                    <div
-                      key={`${hit.profile.id}:${hit.schema}.${hit.table.name}`}
-                      className={`ts-row ${isActive ? "active" : ""}`}
-                      onMouseEnter={() => setTableSearchIndex(idx)}
-                      onClick={() => {
-                        handleOpenTableEditorTab(hit.profile.id, hit.table);
-                        setShowTableSearchModal(false);
-                      }}
-                    >
-                      <div className="ts-row-main">
-                        <div className="ts-row-top">
-                          {hit.table.tableType === "VIEW" ? (
-                            <Eye size={13} className="ico-blue" />
-                          ) : (
-                            <Table2 size={13} className="ico-crimson" />
-                          )}
-                          {hit.schema && (
-                            <span className="ts-schema-pill">{hit.schema}</span>
-                          )}
-                          <span className="ts-table-name">{hit.table.name}</span>
-                          {hit.table.logicalComment && (
-                            <span className="ts-table-logic">
-                              {hit.table.logicalComment}
-                            </span>
-                          )}
-                        </div>
-                        <div className="ts-row-sub">
-                          <span className="ts-conn-tag">
-                            <span
-                              className={`env-badge env-${hit.profile.environment}`}
-                            >
-                              {ENV_META[hit.profile.environment].label}
-                            </span>
-                            <span>{hit.profile.name}</span>
-                          </span>
-                          <span>カラム {hit.table.columns.length} 件</span>
-                          {hit.matchedCols.length > 0 && (
-                            <span className="ts-col-match">
-                              カラム一致: {hit.matchedCols.join(", ")}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="ts-row-actions">
-                        <button
-                          type="button"
-                          className="mini-pill"
-                          title="テーブルエディタで開く (Enter)"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenTableEditorTab(hit.profile.id, hit.table);
-                            setShowTableSearchModal(false);
-                          }}
-                        >
-                          開く
-                        </button>
-                        <button
-                          type="button"
-                          className="mini-pill"
-                          title="新規SQLタブで SELECT を開く (Shift+Enter)"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenSelectTab(hit.profile.id, hit.table);
-                            setShowTableSearchModal(false);
-                          }}
-                        >
-                          SELECT
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <div className="modal-footer space-between">
-              <div className="ts-footer-hint">
-                <span>↑↓: 移動</span>
-                <span>Enter: テーブルを開く</span>
-                <span>Shift+Enter: SELECTタブを開く</span>
-                <span>Esc: 閉じる</span>
-              </div>
-              <button
-                className="btn-secondary"
-                onClick={() => setShowTableSearchModal(false)}
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <TableSearchModal
+        open={showTableSearchModal}
+        connectedProfiles={connectedProfiles}
+        sessions={sessions}
+        activeProfileId={activeProfile?.id}
+        onClose={() => setShowTableSearchModal(false)}
+        onOpenTable={handleOpenTableEditorTab}
+        onOpenSelect={handleOpenSelectTab}
+        onOpenConnectionSettings={() => setShowConnModal(true)}
+      />
 
       {showCsvModal && (
         <CsvInsertModal
@@ -3049,284 +2650,71 @@ export const App: React.FC = () => {
       )}
 
       {showHistoryModal && (
-        <div className="modal-backdrop">
-          <div className="modal-card history-modal">
-            <div className="modal-header">
-              <h3>SQL 実行履歴 ({historyItems.length} 件)</h3>
-              <button
-                className="icon-mini-btn"
-                onClick={() => setShowHistoryModal(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="history-list">
-              {historyItems.length === 0 ? (
-                <div className="inspector-empty">実行履歴はまだありません。</div>
-              ) : (
-                historyItems.map((h) => (
-                  <div
-                    key={h.id}
-                    className={`history-item ${h.isError ? "err" : ""}`}
-                    onDoubleClick={() => {
-                      handleAddTab(h.sql);
-                      setShowHistoryModal(false);
-                    }}
-                  >
-                    <div className="history-meta">
-                      <span>{h.timestamp}</span>
-                      <span>{h.profileName}</span>
-                      <span>{h.status}</span>
-                    </div>
-                    <pre className="history-sql">{h.sql}</pre>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <HistoryModal
+          items={historyItems}
+          onClose={() => setShowHistoryModal(false)}
+          onOpenSql={(sql) => handleAddTab(sql)}
+        />
       )}
       {/* Bind Parameter Input Modal (:param / @param) */}
       {pendingBind && (
-        <div className="modal-backdrop" onClick={() => setPendingBind(null)}>
-          <div className="modal-card bind-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>バインド変数の入力 ({pendingBind.params.length} 件)</h3>
-              <button className="icon-mini-btn" onClick={() => setPendingBind(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="bind-list">
-              {pendingBind.params.map((pName) => {
-                const entry = pendingBind.values[pName] ?? {
-                  value: "",
-                  isNull: false,
-                  isRaw: false,
-                };
-                return (
-                  <div key={pName} className="bind-row">
-                    <span className="bind-name">{pName}</span>
-                    <input
-                      type="text"
-                      disabled={entry.isNull}
-                      value={entry.value}
-                      placeholder={entry.isNull ? "NULL" : "値を入力"}
-                      onChange={(e) =>
-                        setPendingBind((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                values: {
-                                  ...prev.values,
-                                  [pName]: { ...entry, value: e.target.value },
-                                },
-                              }
-                            : null
-                        )
-                      }
-                    />
-                    <label className="bind-flag">
-                      <input
-                        type="checkbox"
-                        checked={entry.isRaw}
-                        disabled={entry.isNull}
-                        onChange={(e) =>
-                          setPendingBind((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  values: {
-                                    ...prev.values,
-                                    [pName]: { ...entry, isRaw: e.target.checked },
-                                  },
-                                }
-                              : null
-                          )
-                        }
-                      />
-                      数値/生SQL
-                    </label>
-                    <label className="bind-flag">
-                      <input
-                        type="checkbox"
-                        checked={entry.isNull}
-                        onChange={(e) =>
-                          setPendingBind((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  values: {
-                                    ...prev.values,
-                                    [pName]: { ...entry, isNull: e.target.checked },
-                                  },
-                                }
-                              : null
-                          )
-                        }
-                      />
-                      NULL
-                    </label>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setPendingBind(null)}>
-                キャンセル
-              </button>
-              <button
-                className="btn-primary"
-                onClick={() => {
-                  for (const k of Object.keys(pendingBind.values)) {
-                    lastBindValuesRef.current[k] = pendingBind.values[k];
-                  }
-                  const eng = activeProfile?.engine ?? "mysql";
-                  const { rawSql, selStart, selEnd, values } = pendingBind;
-                  let resolved: string;
-                  let nextSelEnd: number | null = selEnd;
-                  if (selEnd !== null && selEnd > selStart) {
-                    const subSlice = substituteBindParameters(
-                      rawSql.slice(selStart, selEnd),
-                      values,
-                      eng
-                    );
-                    resolved = rawSql.slice(0, selStart) + subSlice + rawSql.slice(selEnd);
-                    nextSelEnd = selStart + subSlice.length;
-                  } else {
-                    resolved = substituteBindParameters(rawSql, values, eng);
-                  }
-                  setPendingBind(null);
-                  checkSafetyThenExecute(resolved, selStart, nextSelEnd);
-                }}
-              >
-                適用して実行
-              </button>
-            </div>
-          </div>
-        </div>
+        <BindParamsModal
+          params={pendingBind.params}
+          initialValues={pendingBind.values}
+          onCancel={() => setPendingBind(null)}
+          onApply={(values) => {
+            for (const k of Object.keys(values)) {
+              lastBindValuesRef.current[k] = values[k];
+            }
+            const eng = activeProfile?.engine ?? "mysql";
+            const { rawSql, selStart, selEnd } = pendingBind;
+            let resolved: string;
+            let nextSelEnd: number | null = selEnd;
+            if (selEnd !== null && selEnd > selStart) {
+              const subSlice = substituteBindParameters(
+                rawSql.slice(selStart, selEnd),
+                values,
+                eng
+              );
+              resolved = rawSql.slice(0, selStart) + subSlice + rawSql.slice(selEnd);
+              nextSelEnd = selStart + subSlice.length;
+            } else {
+              resolved = substituteBindParameters(rawSql, values, eng);
+            }
+            setPendingBind(null);
+            checkSafetyThenExecute(resolved, selStart, nextSelEnd);
+          }}
+        />
       )}
 
       {/* SQL Safety Guard Confirmation Modal */}
       {pendingSafety && activeProfile && (
-        <div className="modal-backdrop" onClick={() => setPendingSafety(null)}>
-          <div className="modal-card safety-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>実行確認 — {activeProfile.name}</h3>
-              <button className="icon-mini-btn" onClick={() => setPendingSafety(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="safety-body">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span className={`env-badge env-${activeProfile.environment}`}>
-                  {ENV_META[activeProfile.environment].label}
-                </span>
-                <strong>{activeProfile.name}</strong>
-              </div>
-              <div className="safety-banner">
-                {pendingSafety.assessment.reasons.map((r, i) => (
-                  <div key={i}>・{r}</div>
-                ))}
-              </div>
-              <pre className="safety-sql-preview">{pendingSafety.resolvedSql}</pre>
-            </div>
-            <div className="modal-footer">
-              <button className="btn-secondary" onClick={() => setPendingSafety(null)}>
-                キャンセル
-              </button>
-              <button
-                className="btn-danger"
-                onClick={() => {
-                  const { resolvedSql, selStart, selEnd } = pendingSafety;
-                  setPendingSafety(null);
-                  executeResolvedBatch(resolvedSql, selStart, selEnd);
-                }}
-              >
-                確認して実行する
-              </button>
-            </div>
-          </div>
-        </div>
+        <SqlSafetyModal
+          profile={activeProfile}
+          reasons={pendingSafety.assessment.reasons}
+          sql={pendingSafety.resolvedSql}
+          onCancel={() => setPendingSafety(null)}
+          onConfirm={() => {
+            const { resolvedSql, selStart, selEnd } = pendingSafety;
+            setPendingSafety(null);
+            executeResolvedBatch(resolvedSql, selStart, selEnd);
+          }}
+        />
       )}
 
       {/* Password Prompt Modal (for profiles with savePassword === false) */}
       {pendingPwdPrompt && (
-        <div
-          className="modal-backdrop"
-          onClick={() => {
+        <PasswordPromptModal
+          profile={pendingPwdPrompt.profile}
+          onSubmit={(pwd) => {
+            pendingPwdPrompt.resolve(pwd);
+            setPendingPwdPrompt(null);
+          }}
+          onCancel={() => {
             pendingPwdPrompt.resolve(null);
             setPendingPwdPrompt(null);
           }}
-        >
-          <div
-            className="modal-card pwd-prompt-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h3>パスワード入力</h3>
-              <button
-                className="icon-mini-btn"
-                onClick={() => {
-                  pendingPwdPrompt.resolve(null);
-                  setPendingPwdPrompt(null);
-                }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const val = pendingPwdPrompt.draft;
-                pendingPwdPrompt.resolve(val);
-                setPendingPwdPrompt(null);
-              }}
-            >
-              <div className="pwd-prompt-body">
-                <div className="pwd-prompt-meta">
-                  <span
-                    className={`env-badge env-${pendingPwdPrompt.profile.environment}`}
-                  >
-                    {ENV_META[pendingPwdPrompt.profile.environment].label}
-                  </span>
-                  <strong>{pendingPwdPrompt.profile.name}</strong>
-                </div>
-                <div className="pwd-prompt-sub">
-                  {pendingPwdPrompt.profile.username}@{pendingPwdPrompt.profile.host}:
-                  {pendingPwdPrompt.profile.port}
-                </div>
-                <div className="form-row">
-                  <label>パスワード（この接続中のみメモリに保持し、保存しません）</label>
-                  <input
-                    type="password"
-                    autoFocus
-                    value={pendingPwdPrompt.draft}
-                    onChange={(e) =>
-                      setPendingPwdPrompt((prev) =>
-                        prev ? { ...prev, draft: e.target.value } : null
-                      )
-                    }
-                  />
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => {
-                    pendingPwdPrompt.resolve(null);
-                    setPendingPwdPrompt(null);
-                  }}
-                >
-                  キャンセル
-                </button>
-                <button type="submit" className="btn-primary">
-                  接続
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        />
       )}
 
       {/* Window Perimeter Resize Handles (macOS WKWebView resize cursor parity) */}

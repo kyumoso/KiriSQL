@@ -74,6 +74,8 @@ export interface SchemaSnapshot {
   indexes?: IndexMeta[];
   triggers?: TriggerMeta[];
   isReadOnly: boolean;
+  /** TLS に失敗し暗号化なしで接続している場合 true */
+  tlsDisabled?: boolean;
 }
 
 export interface QueryResult {
