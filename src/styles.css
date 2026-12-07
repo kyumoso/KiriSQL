@@ -1895,6 +1895,14 @@ body,
   --er-ctl-border: #aeb5be;
   --er-soft: #f3f5f7;
   --er-wire: #b4bcc5;
+  /* 関係線の色（src/erRouting.ts の WIRE_COLORS_LIGHT と同じ） */
+  --er-w0: #3b75c4;
+  --er-w1: #e07b20;
+  --er-w2: #8a5cc2;
+  --er-w3: #1f9e9a;
+  --er-w4: #9a6b3f;
+  --er-w5: #c49a00;
+  --er-w6: #5d6b7a;
   --er-accent: #0e6c75;
   --er-par: #00a86b;
   --er-pard: #00744a;
@@ -1929,6 +1937,13 @@ body,
   --er-ctl-border: #425060;
   --er-soft: #1d2530;
   --er-wire: #556374;
+  --er-w0: #7aa7e8;
+  --er-w1: #f0a35c;
+  --er-w2: #b394e6;
+  --er-w3: #4fd1c5;
+  --er-w4: #c99a6e;
+  --er-w5: #e3c04a;
+  --er-w6: #9aa8b8;
   --er-accent: #55b4bd;
   --er-par: #34d399;
   --er-pard: #a7f3d0;

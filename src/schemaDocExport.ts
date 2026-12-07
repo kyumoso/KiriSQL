@@ -341,9 +341,9 @@ export function generateInteractiveErHtml(params: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escHtml(titleText)}</title>
 <style>
-:root{color-scheme:light;--bg:#ffffff;--outer:#eef1f5;--frame:#f6f8fa;--grid:#d8dfe8;--card:#ffffff;--ink:#111418;--mut:#5b636e;--line:#d5dae0;--ctl-border:#aeb5be;--soft:#f3f5f7;--wire:#b4bcc5;--accent:#0e6c75;--par:#00a86b;--pard:#00744a;--parbg:#e2f6ed;--parrow:#bdebd6;--chi:#d6336c;--chid:#a3214f;--chibg:#ffe4eb;--chirow:#ffc9d7;--hit:#ffd84a;--mm-card:#cfd7e2;--mm-bg:#ffffff;--shadow:0 10px 28px rgba(17,20,24,.16)}
+:root{color-scheme:light;--bg:#ffffff;--outer:#eef1f5;--frame:#f6f8fa;--grid:#d8dfe8;--card:#ffffff;--ink:#111418;--mut:#5b636e;--line:#d5dae0;--ctl-border:#aeb5be;--soft:#f3f5f7;--wire:#b4bcc5;--w0:#3b75c4;--w1:#e07b20;--w2:#8a5cc2;--w3:#1f9e9a;--w4:#9a6b3f;--w5:#c49a00;--w6:#5d6b7a;--accent:#0e6c75;--par:#00a86b;--pard:#00744a;--parbg:#e2f6ed;--parrow:#bdebd6;--chi:#d6336c;--chid:#a3214f;--chibg:#ffe4eb;--chirow:#ffc9d7;--hit:#ffd84a;--mm-card:#cfd7e2;--mm-bg:#ffffff;--shadow:0 10px 28px rgba(17,20,24,.16)}
 @media (prefers-color-scheme:dark){
-  :root{color-scheme:dark;--bg:#161d25;--outer:#0f141a;--frame:#121820;--grid:#232d38;--card:#1a222c;--ink:#e4eaf1;--mut:#94a1b0;--line:#323d4a;--ctl-border:#425060;--soft:#1d2530;--wire:#556374;--accent:#55b4bd;--par:#34d399;--pard:#a7f3d0;--parbg:#123026;--parrow:#164234;--chi:#f472b6;--chid:#fbcfe8;--chibg:#351827;--chirow:#4c1d34;--hit:#eab308;--mm-card:#415063;--mm-bg:#161d25;--shadow:0 12px 32px rgba(0,0,0,.52)}
+  :root{color-scheme:dark;--bg:#161d25;--outer:#0f141a;--frame:#121820;--grid:#232d38;--card:#1a222c;--ink:#e4eaf1;--mut:#94a1b0;--line:#323d4a;--ctl-border:#425060;--soft:#1d2530;--wire:#556374;--w0:#7aa7e8;--w1:#f0a35c;--w2:#b394e6;--w3:#4fd1c5;--w4:#c99a6e;--w5:#e3c04a;--w6:#9aa8b8;--accent:#55b4bd;--par:#34d399;--pard:#a7f3d0;--parbg:#123026;--parrow:#164234;--chi:#f472b6;--chid:#fbcfe8;--chibg:#351827;--chirow:#4c1d34;--hit:#eab308;--mm-card:#415063;--mm-bg:#161d25;--shadow:0 12px 32px rgba(0,0,0,.52)}
 }
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink)}
@@ -402,8 +402,9 @@ h1{font:800 clamp(20px,2.2vw,28px)/1.12 -apple-system,BlinkMacSystemFont,"Hiragi
 .card.hit{box-shadow:0 0 0 3px var(--hit)}
 .card li.lp{background:var(--parrow);color:var(--pard)}
 .card li.lc{background:var(--chirow);color:var(--chid)}
-.rel .w{fill:none;stroke:var(--wire);stroke-width:1.3}
-.rel .mk{fill:none;stroke:var(--wire);stroke-width:1.3}
+.rel.c0{--wc:var(--w0)}.rel.c1{--wc:var(--w1)}.rel.c2{--wc:var(--w2)}.rel.c3{--wc:var(--w3)}.rel.c4{--wc:var(--w4)}.rel.c5{--wc:var(--w5)}.rel.c6{--wc:var(--w6)}
+.rel .w{fill:none;stroke:var(--wc,var(--wire));stroke-width:1.3}
+.rel .mk{fill:none;stroke:var(--wc,var(--wire));stroke-width:1.3}
 .rel circle.mk{fill:var(--frame)}
 .rel .hit{fill:none;stroke:transparent;stroke-width:11;pointer-events:stroke;cursor:help}
 .rel.inf .w{stroke-dasharray:5 4}
@@ -598,6 +599,9 @@ function render(){
   if(!didInitialFit&&wrap.clientWidth>0){didInitialFit=true;fitAll()}
 }
 function draw(){
+  // 縦線が密集しないよう、列のすき間に並ぶレーン数に合わせて列の間隔を広げる（src/erRouting.ts の orthoColumnGap と同じ）
+  {const ln={};RELS.forEach(x=>{const a=colIx[x.ch],b=colIx[x.pa];if(a===undefined||b===undefined||!visible(x))return;const s=a===b?(b<=HUB?-1:1):(a>b?1:-1),g=s>0?b:b-1;(ln[g]??=new Set()).add(x.pa+'|'+x.rc+'|'+s)});
+   let mx=0;for(const g in ln)mx=Math.max(mx,ln[g].size);dg.style.columnGap=Math.max(76,Math.min(260,Math.ceil(44+Math.max(0,mx-1)*10)))+'px'}
   const z=S.zoom||1,R=dg.getBoundingClientRect(),B={};
   dgW=dg.offsetWidth||1;dgH=dg.offsetHeight||1;
   for(const id in cardEl){const r=cardEl[id].getBoundingClientRect();B[id]={l:(r.left-R.left)/z,r:(r.right-R.left)/z,t:(r.top-R.top)/z,b:(r.bottom-R.top)/z,c:colIx[id]}}
@@ -617,17 +621,17 @@ function draw(){
   // 直角の線: 縦線は親カード横の列のすき間に置き、同じ親の同じ行へ向かう線は同じレーンにまとめる（src/erRouting.ts と同じ考え方）
   const cL=[],cR=[];for(const id in B){const b=B[id];cL[b.c]=cL[b.c]===undefined?b.l:Math.min(cL[b.c],b.l);cR[b.c]=cR[b.c]===undefined?b.r:Math.max(cR[b.c],b.r)}
   for(let i=0;i<cL.length;i++)if(cL[i]===undefined){cL[i]=cR[i]=i>0?cR[i-1]:0}
-  const nC=cL.length,gapOf=e=>e.s>0?B[e.id].c:B[e.id].c-1,keyOf=e=>gapOf(e)+'#'+e.id+'|'+e.s+'|'+e.y,lanes={},laneX={};
+  const nC=cL.length,gapOf=e=>e.s>0?B[e.id].c:B[e.id].c-1,keyOf=e=>gapOf(e)+'#'+e.id+'|'+e.s+'|'+e.y,lanes={},laneX={},laneC={};
   geo.forEach(({eb})=>{const g=gapOf(eb);(lanes[g]??={})[keyOf(eb)]=eb});
   for(const gs in lanes){const g=+gs,lf=g>=0?cR[g]:cL[0]-76,rt=g+1<nC?cL[g+1]:cR[nC-1]+76;let a=lf+22,b=rt-22;if(b<a)a=b=(lf+rt)/2;
-    const ks=Object.keys(lanes[g]).sort((p,q)=>lanes[g][q].s-lanes[g][p].s||lanes[g][p].y-lanes[g][q].y),n=ks.length,sp=n>1?Math.min(8,(b-a)/(n-1)):0,m=(a+b)/2;
-    ks.forEach((k,j)=>{laneX[k]=Math.round((m+(j-(n-1)/2)*sp)*2)/2})}
+    const ks=Object.keys(lanes[g]).sort((p,q)=>lanes[g][q].s-lanes[g][p].s||lanes[g][p].y-lanes[g][q].y),n=ks.length,sp=n>1?Math.min(10,(b-a)/(n-1)):0,m=(a+b)/2;
+    ks.forEach((k,j)=>{laneX[k]=Math.round((m+(j-(n-1)/2)*sp)*2)/2;laneC[k]=j%7})}
   svg.innerHTML=geo.map(({i,x,ea,eb})=>{
     const x1=X(ea),y1=ea.y,x2=X(eb),y2=eb.y,s1=ea.s,s2=eb.s,lx=laneX[keyOf(eb)];
     const d='M'+x1+','+y1+'H'+lx+'V'+y2+'H'+x2;
     const mk='<path class="mk" d="M'+(x1+s1*11)+','+y1+'L'+x1+','+(y1-5.5)+'M'+(x1+s1*11)+','+y1+'L'+x1+','+(y1+5.5)+'M'+(x2+s2*5)+','+(y2-5)+'v10'+(x.nn?'M'+(x2+s2*9)+','+(y2-5)+'v10':'')+'"/>'+(x.nn?'':'<circle class="mk" cx="'+(x2+s2*14)+'" cy="'+y2+'" r="3.2"/>');
     const tip=x.ch+'.'+(x.col??'?')+' → '+x.pa+'.'+x.rc+(x.k==='inf'?'（推定'+(x.why?'：'+x.why:'')+'）':'');
-    return '<g class="rel'+(x.k==='inf'?' inf':'')+'" data-i="'+i+'"><path class="w" d="'+d+'"/>'+mk+'<path class="hit" d="'+d+'"><title>'+esc(tip)+'</title></path></g>';
+    return '<g class="rel c'+laneC[keyOf(eb)]+(x.k==='inf'?' inf':'')+'" data-i="'+i+'"><path class="w" d="'+d+'"/>'+mk+'<path class="hit" d="'+d+'"><title>'+esc(tip)+'</title></path></g>';
   }).join('');
   gEl=[];svg.querySelectorAll('g.rel').forEach(g=>{gEl[+g.dataset.i]=g});
   apply();

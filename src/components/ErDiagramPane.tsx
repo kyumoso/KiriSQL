@@ -6,7 +6,14 @@ import {
   generateInteractiveErHtml,
   inferErRelations,
 } from "../schemaDocExport";
-import { columnEdges, orthoLaneXs } from "../erRouting";
+import {
+  WIRE_COLORS_LIGHT,
+  WIRE_COLOR_COUNT,
+  columnEdges,
+  estimateMaxLanes,
+  orthoColumnGap,
+  orthoLanes,
+} from "../erRouting";
 import type { IndexMeta, TableMeta } from "../types";
 
 interface ErDiagramPaneProps {
@@ -46,6 +53,8 @@ interface WireGeom {
   mkPath: string;
   circle: { cx: number; cy: number } | null;
   tip: string;
+  /** 線の色の番号（--er-w0 〜） */
+  color: number;
   /** 線の外接矩形（図の座標）。画面外の線を描かないために使う */
   bx: [number, number, number, number];
 }
@@ -228,6 +237,19 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     });
     return map;
   }, [displayCols]);
+
+  // 縦線が密集しないよう、列のすき間に並ぶレーン数に合わせて列の間隔を広げる
+  const columnGap = useMemo(() => {
+    const rels: Parameters<typeof estimateMaxLanes>[0] = [];
+    for (const r of allRelations) {
+      if (r.k === "inf" && !showInferred) continue;
+      const childCol = colIndexById.get(r.ch);
+      const parentCol = colIndexById.get(r.pa);
+      if (childCol === undefined || parentCol === undefined) continue;
+      rels.push({ childCol, parentCol, parentId: r.pa, parentColumn: r.rc });
+    }
+    return orthoColumnGap(estimateMaxLanes(rels, groups.hub));
+  }, [allRelations, colIndexById, groups.hub, showInferred]);
 
   const nameOf = useCallback(
     (id: string) => {
@@ -430,7 +452,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     const X = (ep: Endpoint) => (ep.s > 0 ? B[ep.id].r : B[ep.id].l);
     // 線は曲線ではなく直角に折れる線にする（どのカードにつながるかを追いやすくする）
     const { colL, colR } = columnEdges(Object.values(B));
-    const laneXs = orthoLaneXs(
+    const lanes = orthoLanes(
       geo.map(({ eb }) => ({
         parentCol: B[eb.id].c,
         parentSide: eb.s,
@@ -447,7 +469,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const y2 = eb.y ?? 0;
       const s1 = ea.s;
       const s2 = eb.s;
-      const lx = laneXs[i];
+      const { x: lx, color } = lanes[i];
       const d = `M${x1},${y1}H${lx}V${y2}H${x2}`;
       const PAD = 20;
       const bx: [number, number, number, number] = [
@@ -465,7 +487,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const tip =
         `${rel.ch}.${rel.col || "?"} → ${rel.pa}.${rel.rc}` +
         (rel.k === "inf" ? `（推定${rel.why ? `：${rel.why}` : ""}）` : "");
-      return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip, bx };
+      return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip, color, bx };
     });
 
     // ウィンドウのリサイズなどで呼ばれても形が変わっていなければ SVG を作り直さない。
@@ -492,7 +514,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
 
   useLayoutEffect(() => {
     measureAndBuildWires();
-  }, [measureAndBuildWires, displayCols, mode]);
+  }, [measureAndBuildWires, displayCols, mode, columnGap]);
 
   useEffect(() => {
     const dg = dgRef.current;
@@ -805,11 +827,12 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     );
     for (const w of wires) {
       const dash = w.k === "inf" ? ' stroke-dasharray="5 4"' : "";
-      svgParts.push(`<path d="${w.d}" fill="none" stroke="#9aa4b2" stroke-width="1.3"${dash}/>`);
-      svgParts.push(`<path d="${w.mkPath}" fill="none" stroke="#9aa4b2" stroke-width="1.3"/>`);
+      const wc = WIRE_COLORS_LIGHT[w.color] ?? "#9aa4b2";
+      svgParts.push(`<path d="${w.d}" fill="none" stroke="${wc}" stroke-width="1.3"${dash}/>`);
+      svgParts.push(`<path d="${w.mkPath}" fill="none" stroke="${wc}" stroke-width="1.3"/>`);
       if (w.circle) {
         svgParts.push(
-          `<circle cx="${w.circle.cx}" cy="${w.circle.cy}" r="3.2" fill="#f6f8fa" stroke="#9aa4b2" stroke-width="1.3"/>`
+          `<circle cx="${w.circle.cx}" cy="${w.circle.cy}" r="3.2" fill="#f6f8fa" stroke="${wc}" stroke-width="1.3"/>`
         );
       }
     }
@@ -940,6 +963,9 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     const cPar = col("--er-par", "#00a86b");
     const cChi = col("--er-chi", "#d6336c");
     const cFrame = col("--er-frame", "#f6f8fa");
+    const cWires = Array.from({ length: WIRE_COLOR_COUNT }, (_, i) =>
+      col(`--er-w${i}`, WIRE_COLORS_LIGHT[i])
+    );
 
     for (const c of [bgCtx, fgCtx]) {
       c.setTransform(dpr * z, 0, 0, dpr * z, dpr * x, dpr * y);
@@ -979,7 +1005,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     ctx.globalAlpha = hasFocus ? 0.13 : 1;
     for (const p of paths) {
       if (relCls.has(p.w.idx) || !visible(p)) continue;
-      drawOne(p, cWire, 1.3);
+      drawOne(p, cWires[p.w.color] ?? cWire, 1.3);
     }
     ctx.globalAlpha = 1;
     // 強調中の線はカードの上の canvas に描く（薄くしたカードの下に隠れないように）
@@ -1239,6 +1265,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
                   className={`er-dg${focusState.hasFocus ? " focus" : ""}${
                     hitIds.size > 0 ? " search" : ""
                   }`}
+                  style={{ columnGap }}
                   onMouseLeave={() => setHoverFocus(null)}
                 >
                   <svg className="er-wires" aria-hidden="true">
