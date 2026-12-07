@@ -61,9 +61,15 @@ pub struct ActiveSession {
 pub const MAX_QUERY_RESULT_ROWS: usize = 10_000;
 
 /// TLS ハンドシェイク失敗時に「暗号化なし接続」へ自動で切り替えてよいかを判定する。
+/// - 接続設定「TLS に失敗したら暗号化なしで再接続する」がオフなら常に拒否
 /// - SSH トンネル経由なら経路が暗号化済みなので許可
 /// - 本番 (prod) 環境タグの接続では、ダウングレード攻撃や設定ミスに気づけないため拒否
 fn ensure_tls_fallback_allowed(profile: &ConnectionProfile, engine_label: &str, err: &str) -> Result<(), String> {
+    if !profile.allow_tls_fallback {
+        return Err(format!(
+            "{engine_label}接続エラー: TLS ハンドシェイクに失敗しました。この接続は「TLS に失敗したら暗号化なしで再接続する」がオフのため、暗号化なしでは接続しません。サーバー側の TLS 設定を確認するか、接続設定でこの項目をオンにしてください。\n詳細: {err}"
+        ));
+    }
     if profile.use_ssh_tunnel {
         return Ok(());
     }
@@ -3484,5 +3490,46 @@ mod read_only_session_tests {
         assert!(!r.is_error, "{}", r.status_message);
 
         let _ = run_pinned_pg_statement(&mut c, "DROP TABLE kiri_ro_test", None, false).await;
+    }
+}
+
+#[cfg(test)]
+mod tls_fallback_tests {
+    use super::*;
+
+    fn profile(json: &str) -> ConnectionProfile {
+        serde_json::from_str(json).expect("profile json")
+    }
+
+    #[test]
+    fn legacy_profile_without_setting_still_allows_fallback() {
+        let p = profile(r#"{"id":"a","name":"dev","engine":"mysql","environment":"dev"}"#);
+        assert!(p.allow_tls_fallback);
+        assert!(ensure_tls_fallback_allowed(&p, "MySQL", "handshake").is_ok());
+    }
+
+    #[test]
+    fn fallback_is_refused_when_setting_is_off() {
+        let p = profile(r#"{"id":"a","name":"dev","engine":"mysql","environment":"dev","allowTlsFallback":false}"#);
+        let err = ensure_tls_fallback_allowed(&p, "MySQL", "handshake").unwrap_err();
+        assert!(err.contains("暗号化なしでは接続しません"), "{err}");
+    }
+
+    #[test]
+    fn prod_never_falls_back_even_if_setting_is_on() {
+        let p = profile(r#"{"id":"a","name":"p","engine":"postgresql","environment":"prod","allowTlsFallback":true}"#);
+        assert!(ensure_tls_fallback_allowed(&p, "PostgreSQL", "tls").is_err());
+    }
+
+    #[test]
+    fn ssh_tunnel_allows_fallback_even_for_prod() {
+        let p = profile(r#"{"id":"a","name":"p","engine":"mysql","environment":"prod","useSshTunnel":true}"#);
+        assert!(ensure_tls_fallback_allowed(&p, "MySQL", "tls").is_ok());
+    }
+
+    #[test]
+    fn setting_off_wins_over_ssh_tunnel() {
+        let p = profile(r#"{"id":"a","name":"p","engine":"mysql","environment":"dev","allowTlsFallback":false,"useSshTunnel":true}"#);
+        assert!(ensure_tls_fallback_allowed(&p, "MySQL", "tls").is_err());
     }
 }
