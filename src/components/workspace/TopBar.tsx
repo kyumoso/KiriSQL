@@ -1,0 +1,227 @@
+import {
+  ArrowLeftRight,
+  Clock,
+  Database,
+  Ellipsis,
+  FilePlus,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  Lock,
+  LockOpen,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import type { ThemeMode } from "../../hooks/useThemeMode";
+
+export type SchemaDocFormat = "xlsx" | "md" | "html" | "er-html" | "er-xlsx";
+
+interface Props {
+  hasProfile: boolean;
+  hasSession: boolean;
+  hasConnectedProfiles: boolean;
+  isReadOnly: boolean;
+  themeMode: ThemeMode;
+  docMenuOpen: boolean;
+  moreMenuOpen: boolean;
+  onToggleDocMenu: () => void;
+  onToggleMoreMenu: () => void;
+  onCloseMenu: () => void;
+
+  onNewSql: () => void;
+  onOpenSql: () => void;
+  onOpenBatchRun: () => void;
+  onOpenConnections: () => void;
+  onOpenTableSearch: () => void;
+  onRefreshSchema: () => void;
+  onToggleReadOnly: () => void;
+  onOpenDummy: () => void;
+  onOpenHistory: () => void;
+  onOpenDataDiff: () => void;
+  onOpenMigration: () => void;
+  onExportSchemaDoc: (fmt: SchemaDocFormat) => void;
+  onOpenEr: () => void;
+  onOpenCompare: () => void;
+  onOpenDump: () => void;
+  onOpenCsv: () => void;
+  onChangeTheme: (mode: ThemeMode) => void;
+  onToggleSidebar: () => void;
+  onToggleInspector: () => void;
+  onCheckUpdates: () => void;
+  onOpenHelp: () => void;
+}
+
+const THEME_ITEMS: [ThemeMode, string][] = [
+  ["system", "外観: OS設定に合わせる"],
+  ["light", "外観: ライトモード"],
+  ["dark", "外観: ダークモード"],
+];
+
+/** 画面最上部のツールバー（左: よく使う操作 / 右: 出力系とメニュー） */
+export function TopBar(p: Props) {
+  /** メニュー項目を押したら、処理を実行してメニューを閉じる */
+  const menuItem = (fn: () => void) => () => {
+    fn();
+    p.onCloseMenu();
+  };
+
+  return (
+    <header className="global-top-bar">
+      <div className="top-bar-group">
+        <button className="top-btn" onClick={p.onNewSql}>
+          <FilePlus size={14} className="ico-amber" /> 新規SQL
+        </button>
+        <button className="top-btn" onClick={p.onOpenSql}>
+          <FolderOpen size={14} className="ico-amber" /> 開く
+        </button>
+        <button
+          className="top-btn"
+          title="フォルダ内の .sql を名前順に一括実行 / 大容量SQLファイルを直接実行"
+          disabled={!p.hasProfile}
+          onClick={p.onOpenBatchRun}
+        >
+          <Play size={13} className="ico-green" /> 一括実行
+        </button>
+        <button className="top-btn" onClick={p.onOpenConnections}>
+          <Database size={14} className="ico-blue" /> DB接続
+        </button>
+        <button
+          className="top-btn"
+          title="全スキーマ・全接続からテーブルを検索 (⌘P)"
+          disabled={!p.hasConnectedProfiles}
+          onClick={p.onOpenTableSearch}
+        >
+          <Search size={14} className="ico-blue" /> テーブル検索
+        </button>
+        <button className="top-btn" disabled={!p.hasSession} onClick={p.onRefreshSchema}>
+          <RefreshCw size={14} className="ico-teal" /> 再取得
+        </button>
+        <span className="bar-sep" />
+        <button
+          className={`top-btn ${p.isReadOnly ? "ro-active" : ""}`}
+          disabled={!p.hasProfile}
+          onClick={p.onToggleReadOnly}
+        >
+          {p.isReadOnly ? <Lock size={14} /> : <LockOpen size={14} />}
+          保護ロック
+        </button>
+        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenDummy}>
+          <Sparkles size={14} className="ico-purple" /> ダミー投入
+        </button>
+        <button className="top-btn" onClick={p.onOpenHistory}>
+          <Clock size={14} className="ico-slate" /> SQL履歴
+        </button>
+      </div>
+
+      <div className="top-bar-group">
+        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenDataDiff}>
+          <ArrowLeftRight size={14} className="ico-blue" /> データ比較
+        </button>
+        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenMigration}>
+          <GitBranch size={14} className="ico-purple" /> 移行DDL
+        </button>
+        <div className="dropdown-anchor">
+          <button
+            className="top-btn"
+            disabled={!p.hasSession}
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onToggleDocMenu();
+            }}
+          >
+            <FileText size={14} className="ico-teal" /> 定義書出力
+          </button>
+          {p.docMenuOpen && (
+            <div className="popup-menu right-align" onClick={(e) => e.stopPropagation()}>
+              <button className="popup-item" onClick={() => p.onExportSchemaDoc("xlsx")}>
+                <span>Excel (.xlsx) テーブル定義書</span>
+              </button>
+              <button className="popup-item" onClick={() => p.onExportSchemaDoc("md")}>
+                <span>Markdown (.md) 定義書</span>
+              </button>
+              <button className="popup-item" onClick={() => p.onExportSchemaDoc("html")}>
+                <span>HTML (.html) 定義書</span>
+              </button>
+              <div className="popup-sep" />
+              <button className="popup-item" onClick={() => p.onExportSchemaDoc("er-html")}>
+                <span>ER図 HTML (.html) — 対話型</span>
+              </button>
+              <button className="popup-item" onClick={() => p.onExportSchemaDoc("er-xlsx")}>
+                <span>ER図 Excel (.xlsx) — マップ＋関連一覧</span>
+              </button>
+            </div>
+          )}
+        </div>
+        <span className="bar-sep" />
+        <div className="dropdown-anchor">
+          <button
+            className="top-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onToggleMoreMenu();
+            }}
+          >
+            <Ellipsis size={14} className="ico-blue" /> メニュー
+          </button>
+          {p.moreMenuOpen && (
+            <div className="popup-menu right-align" onClick={(e) => e.stopPropagation()}>
+              <button className="popup-item" onClick={menuItem(p.onOpenConnections)}>
+                <span>データベース接続設定...</span><span className="popup-hint">⌘K</span>
+              </button>
+              <button className="popup-item" onClick={menuItem(p.onNewSql)}>
+                <span>新規SQLシートを作成</span><span className="popup-hint">⌘T</span>
+              </button>
+              <button className="popup-item" disabled={!p.hasConnectedProfiles} onClick={menuItem(p.onOpenTableSearch)}>
+                <span>全スキーマからテーブルを検索...</span><span className="popup-hint">⌘P</span>
+              </button>
+              <div className="popup-sep" />
+              <button className="popup-item" disabled={!p.hasSession} onClick={menuItem(p.onOpenEr)}>
+                <span>ER図タブを開く</span><span className="popup-hint">⌘G</span>
+              </button>
+              <button className="popup-item" disabled={!p.hasProfile} onClick={menuItem(p.onOpenBatchRun)}>
+                <span>フォルダ / 大容量SQLを一括実行...</span><span className="popup-hint">⇧⌘O</span>
+              </button>
+              <button className="popup-item" disabled={!p.hasSession} onClick={menuItem(p.onOpenCompare)}>
+                <span>SQLの比較実行 (処理前/処理後)...</span><span className="popup-hint">⇧⌘D</span>
+              </button>
+              <button className="popup-item" disabled={!p.hasSession} onClick={menuItem(p.onOpenDump)}>
+                <span>SQLダンプ出力 (mysqldump互換)...</span><span className="popup-hint">⇧⌘B</span>
+              </button>
+              <button className="popup-item" onClick={menuItem(p.onOpenCsv)}>
+                <span>CSV / TSV ⇔ INSERT 文 変換...</span><span className="popup-hint">⌥⌘I</span>
+              </button>
+              <div className="popup-sep" />
+              {THEME_ITEMS.map(([mode, label]) => (
+                <button
+                  key={mode}
+                  className={`popup-item ${p.themeMode === mode ? "selected" : ""}`}
+                  onClick={menuItem(() => p.onChangeTheme(mode))}
+                >
+                  <span className="popup-item-label">
+                    <span className="popup-check">{p.themeMode === mode ? "✓" : ""}</span>
+                    {label}
+                  </span>
+                </button>
+              ))}
+              <button className="popup-item" onClick={menuItem(p.onToggleSidebar)}>
+                <span>データベースツリーの表示切替</span><span className="popup-hint">F12</span>
+              </button>
+              <button className="popup-item" onClick={menuItem(p.onToggleInspector)}>
+                <span>左下プロパティペインの表示切替</span>
+              </button>
+              <div className="popup-sep" />
+              <button className="popup-item" onClick={menuItem(p.onCheckUpdates)}>
+                <span>アップデートを確認...</span>
+              </button>
+              <button className="popup-item" onClick={menuItem(p.onOpenHelp)}>
+                <span>KiriSQL 操作ガイド...</span><span className="popup-hint">F1</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
