@@ -1,6 +1,7 @@
 mod db;
 mod export;
 mod models;
+mod share;
 mod sql_utils;
 mod ssh;
 mod storage;
@@ -28,6 +29,22 @@ fn import_legacy_profiles() -> Result<Vec<ConnectionProfile>, String> {
 #[tauri::command]
 fn save_profiles(profiles: Vec<ConnectionProfile>) -> Result<(), String> {
     storage::save_profiles(&profiles)
+}
+
+#[tauri::command]
+fn export_connection_file(path: String, profiles: Vec<ConnectionProfile>) -> Result<usize, String> {
+    share::export_connections(&path, &profiles)
+}
+
+#[tauri::command]
+fn read_connection_file(path: String) -> Result<Vec<ConnectionProfile>, String> {
+    share::read_connections(&path)
+}
+
+/// OS から開くよう渡された .kiri ファイル（ダブルクリック等）を受け取る。受け取った分は消える
+#[tauri::command]
+fn take_pending_open_files(pending: State<'_, share::PendingOpenFiles>) -> Vec<String> {
+    pending.take()
 }
 
 #[tauri::command]
@@ -434,6 +451,8 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&MenuItemBuilder::with_id("save_sql", "SQLを保存...").accelerator("CmdOrCtrl+S").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("open_conn", "データベース接続設定...").accelerator("CmdOrCtrl+K").build(app)?)
+        .item(&MenuItemBuilder::with_id("import_conn", "接続設定を読み込む (.kiri)...").build(app)?)
+        .item(&MenuItemBuilder::with_id("export_conn", "接続設定を書き出す (.kiri)...").build(app)?)
         .separator()
         .item(&PredefinedMenuItem::close_window(app, Some("ウィンドウを閉じる"))?)
         .build()?;
@@ -487,9 +506,14 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::new())
+        .manage(share::PendingOpenFiles::default())
         .setup(|app| {
+            use tauri::Manager;
             let menu = build_japanese_menu(app.handle())?;
             app.set_menu(menu)?;
+            // Windows / Linux ではファイルをダブルクリックするとパスが起動引数で渡される
+            app.state::<share::PendingOpenFiles>()
+                .push_all(std::env::args().skip(1));
             open_splash_window(app.handle());
             Ok(())
         })
@@ -530,16 +554,36 @@ pub fn run() {
             get_file_size,
             read_text_file,
             write_text_file,
+            export_connection_file,
+            read_connection_file,
+            take_pending_open_files,
             open_help_html,
             app_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KiriSQL Tauri application")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::Exit => {
                 use tauri::Manager;
                 let state = app_handle.state::<AppState>();
                 tauri::async_runtime::block_on(db::disconnect_all(&state));
             }
+            // macOS では Finder でダブルクリックしたファイルがこのイベントで届く（起動中・未起動とも）
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                use tauri::{Emitter, Manager};
+                let paths = urls
+                    .iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .map(|p| p.to_string_lossy().to_string());
+                if app_handle.state::<share::PendingOpenFiles>().push_all(paths) {
+                    let _ = app_handle.emit("open-kiri-files", ());
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.set_focus();
+                    }
+                }
+            }
+            _ => {}
         });
 }
