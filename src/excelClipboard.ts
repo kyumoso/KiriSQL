@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { DbEngine, TableMeta } from "./types";
 
 function escapeHtml(s: string): string {
@@ -79,6 +80,14 @@ export async function copyGridForExcel(params: {
   const tsvText = tsvLines.join("\n");
 
   // Excel-native MSO HTML
+  // <style> だけだと貼り付け先や WebView の加工で書式が落ちることがあるので、各セルにも直接スタイルを書く
+  const border = "border:.5pt solid #595959;";
+  const base = `${border}padding:2px 5px;white-space:nowrap;vertical-align:middle;`;
+  const stKh = `${base}background:#C6EFCE;color:#1B4D2E;font-weight:bold;mso-pattern:black none;`;
+  const stKl = `${base}background:#E2EFDA;color:#2F5538;font-weight:normal;mso-pattern:black none;`;
+  const stKt = `${base}mso-number-format:"\\@";`;
+  const stKd = `${base}text-align:right;`;
+  const stKn = `${base}color:#888888;font-style:italic;`;
   const htmlRows: string[] = [];
   if (includeHeaders) {
     htmlRows.push(
@@ -86,7 +95,7 @@ export async function copyGridForExcel(params: {
         columns
           .map(
             (c) =>
-              `<th class="kh">${escapeHtml(c)}</th>`
+              `<th class="kh" bgcolor="#C6EFCE" style='${stKh}'>${escapeHtml(c)}</th>`
           )
           .join("") +
         "</tr>"
@@ -97,7 +106,7 @@ export async function copyGridForExcel(params: {
           columns
             .map(
               (_, i) =>
-                `<th class="kl">${escapeHtml(logicalHeaders[i] ?? "")}</th>`
+                `<th class="kl" bgcolor="#E2EFDA" style='${stKl}'>${escapeHtml(logicalHeaders[i] ?? "")}</th>`
             )
             .join("") +
           "</tr>"
@@ -109,10 +118,10 @@ export async function copyGridForExcel(params: {
       .map((_, c) => {
         const v = r[c];
         if (v === null || v === undefined) {
-          return `<td class="kn"></td>`;
+          return `<td class="kn" style='${stKn}'></td>`;
         }
         const cls = colIsNumeric[c] ? "kd" : "kt";
-        return `<td class="${cls}">${escapeHtml(v)}</td>`;
+        return `<td class="${cls}" style='${colIsNumeric[c] ? stKd : stKt}'>${escapeHtml(v)}</td>`;
       })
       .join("");
     htmlRows.push(`<tr>${cells}</tr>`);
@@ -129,7 +138,17 @@ td.kt { mso-number-format: "\\@"; }
 td.kd { text-align: right; }
 td.kn { color: #888888; font-style: italic; }
 </style></head>
-<body><table>${htmlRows.join("")}</table></body></html>`;
+<body><table border="1" cellspacing="0" style="border-collapse:collapse;">${htmlRows.join("")}</table></body></html>`;
+
+  // アプリ内では OS のクリップボードへ直接書く (WebKit の Clipboard API は HTML の <style> を落とすため)
+  if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+    try {
+      await invoke("write_clipboard_html", { html, text: tsvText });
+      return;
+    } catch (e) {
+      console.warn("write_clipboard_html failed, falling back to navigator.clipboard", e);
+    }
+  }
 
   if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
     const item = new ClipboardItem({

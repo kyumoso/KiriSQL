@@ -16,6 +16,24 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 
+/// HTML とプレーンテキストを OS のクリップボードへ同時に書く。
+/// WebView の navigator.clipboard.write は HTML を書き換える (macOS WebKit が <style> を落とす) ため、
+/// Excel に罫線やヘッダ色を渡すときはこちらを使う。
+#[tauri::command]
+fn write_clipboard_html(html: String, text: String) -> Result<(), String> {
+    // Linux (X11/Wayland) では Clipboard を破棄すると内容も消えるので、アプリ終了まで持ち続ける
+    static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+    let mut guard = CLIPBOARD.lock().map_err(|_| "クリップボードのロックに失敗しました".to_string())?;
+    if guard.is_none() {
+        *guard = Some(arboard::Clipboard::new().map_err(|e| format!("クリップボードを開けません: {e}"))?);
+    }
+    guard
+        .as_mut()
+        .expect("clipboard initialized above")
+        .set_html(html, Some(text))
+        .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+}
+
 #[tauri::command]
 fn load_profiles() -> Vec<ConnectionProfile> {
     storage::load_profiles()
@@ -526,6 +544,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            write_clipboard_html,
             load_profiles,
             import_legacy_profiles,
             save_profiles,
