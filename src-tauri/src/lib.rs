@@ -344,6 +344,70 @@ fn open_help_window(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 起動スプラッシュ（小さな枠なしウィンドウ）を表示する。
+/// メインウィンドウは tauri.conf.json で非表示のまま作られ、フロントの初回描画後に
+/// `app_ready` で表示に切り替える。フロントが応答しない場合に備えて一定時間後にも必ず表示する。
+fn open_splash_window(app: &AppHandle) {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    let version = app.package_info().version.to_string();
+    let built = WebviewWindowBuilder::new(app, "splash", WebviewUrl::App("splash.html".into()))
+        .title("KiriSQL")
+        .initialization_script(&format!("window.__KIRISQL_VERSION__ = {:?};", version))
+        .inner_size(480.0, 300.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .center()
+        // 白いまま一瞬出るのを避けるため、ページの読み込みが済んでから表示する
+        .visible(false)
+        .on_page_load(|win, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = win.show();
+            }
+        })
+        .build();
+    match built {
+        // Windows / Linux ではアプリメニューが全ウィンドウに付くので、スプラッシュからは外す
+        Ok(win) => {
+            let _ = win.remove_menu();
+        }
+        Err(_) => {
+            reveal_main_window(app);
+            return;
+        }
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        reveal_main_window(&handle);
+    });
+}
+
+static MAIN_REVEALED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn reveal_main_window(app: &AppHandle) {
+    use tauri::Manager;
+    if MAIN_REVEALED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+}
+
+/// フロントの初回描画が終わったら呼ばれ、スプラッシュを閉じてメインウィンドウを出す。
+#[tauri::command]
+fn app_ready(app: AppHandle) {
+    reveal_main_window(&app);
+}
+
 #[tauri::command]
 fn open_help_html(app: AppHandle) -> Result<(), String> {
     open_help_window(&app)
@@ -426,6 +490,7 @@ pub fn run() {
         .setup(|app| {
             let menu = build_japanese_menu(app.handle())?;
             app.set_menu(menu)?;
+            open_splash_window(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -466,6 +531,7 @@ pub fn run() {
             read_text_file,
             write_text_file,
             open_help_html,
+            app_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KiriSQL Tauri application")

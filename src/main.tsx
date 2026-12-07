@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import "./styles.css";
 
@@ -88,3 +89,12 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     </KiriErrorBoundary>
   </React.StrictMode>
 );
+
+// 起動スプラッシュ: 初回描画が済んだら（最低 1.2 秒は見せてから）メインウィンドウへ切り替える。
+// メインウィンドウは非表示で起動するため、描画フレーム待ち（rAF）ではなく setTimeout で待つ。
+const SPLASH_MIN_MS = 1200;
+if ("__TAURI_INTERNALS__" in window) {
+  window.setTimeout(() => {
+    invoke("app_ready").catch(() => {});
+  }, Math.max(0, SPLASH_MIN_MS - performance.now()));
+}

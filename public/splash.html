@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>KiriSQL</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; }
+      html, body { width: 100%; height: 100%; overflow: hidden; }
+      body {
+        position: relative;
+        background: linear-gradient(135deg, #f6f1e8, #efe8db 55%, #e6ddcc);
+        color: #2a3140;
+        font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: default;
+        animation: splash-in 240ms ease-out both;
+      }
+      .grain { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
+      .frame { position: absolute; inset: 0; border: 2px solid #d4c8b4; pointer-events: none; }
+      .wrap { position: absolute; inset: 0; display: flex; align-items: center; gap: 30px; padding: 0 40px; }
+      /* ゲージ: アイコンの 3 本バーが上から順に伸びていく */
+      .bars { display: flex; flex-direction: column; gap: 13px; flex: none; }
+      .bars span { position: relative; display: block; height: 22px; border-radius: 7px; background: rgba(42, 49, 64, 0.12); overflow: hidden; }
+      .bars span:nth-child(1), .bars span:nth-child(3) { width: 116px; }
+      .bars span:nth-child(2) { width: 90px; }
+      .bars span::after {
+        content: ""; position: absolute; inset: 0; border-radius: 7px; background: #2a3140;
+        transform: scaleX(0); transform-origin: left center;
+        animation: splash-fill 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .bars span:nth-child(2)::after { background: #2c4a7a; animation-name: splash-fill-2; }
+      .bars span:nth-child(3)::after { animation-name: splash-fill-3; }
+      h1 { font-size: 54px; font-weight: 800; letter-spacing: 0.5px; line-height: 1; }
+      .status { position: absolute; left: 40px; bottom: 20px; font-size: 11px; color: #7a6c57; }
+      .ver { position: absolute; right: 20px; bottom: 20px; font-size: 11px; color: #9a8b73; }
+      @keyframes splash-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes splash-fill   { 0% { transform: scaleX(0); } 25%, 90% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+      @keyframes splash-fill-2 { 0%, 25% { transform: scaleX(0); } 50%, 90% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+      @keyframes splash-fill-3 { 0%, 50% { transform: scaleX(0); } 75%, 90% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        body, .bars span::after { animation: none; transform: scaleX(1); }
+      }
+    </style>
+  </head>
+  <body>
+    <svg class="grain" viewBox="0 0 480 300" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M3.0,0 C-0.5,100 -1.3,200 2.0,300" stroke="#94806a" stroke-opacity="0.18" stroke-width="1.48"/>
+        <path d="M13.0,0 C13.4,100 10.8,200 9.7,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="1.21"/>
+        <path d="M18.1,0 C21.2,100 21.1,200 15.0,300" stroke="#94806a" stroke-opacity="0.21" stroke-width="2.14"/>
+        <path d="M24.5,0 C28.3,100 20.4,200 25.6,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.19"/>
+        <path d="M33.0,0 C28.9,100 37.3,200 36.7,300" stroke="#a8977e" stroke-opacity="0.09" stroke-width="0.74"/>
+        <path d="M40.8,0 C44.6,100 44.3,200 40.9,300" stroke="#a8977e" stroke-opacity="0.09" stroke-width="1.33"/>
+        <path d="M47.8,0 C45.9,100 50.9,200 43.2,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="0.94"/>
+        <path d="M52.6,0 C52.3,100 51.0,200 57.6,300" stroke="#a8977e" stroke-opacity="0.09" stroke-width="0.82"/>
+        <path d="M58.3,0 C56.1,100 56.9,200 60.8,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="0.76"/>
+        <path d="M64.7,0 C60.3,100 62.0,200 67.4,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="1.32"/>
+        <path d="M72.9,0 C72.5,100 68.3,200 74.9,300" stroke="#94806a" stroke-opacity="0.16" stroke-width="1.66"/>
+        <path d="M82.7,0 C77.9,100 80.6,200 87.4,300" stroke="#a8977e" stroke-opacity="0.12" stroke-width="1.19"/>
+        <path d="M91.9,0 C95.1,100 89.8,200 88.8,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.35"/>
+        <path d="M99.1,0 C97.4,100 94.2,200 94.5,300" stroke="#94806a" stroke-opacity="0.22" stroke-width="1.71"/>
+        <path d="M104.6,0 C100.6,100 109.4,200 103.8,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.89"/>
+        <path d="M110.3,0 C112.1,100 106.8,200 105.7,300" stroke="#94806a" stroke-opacity="0.16" stroke-width="1.44"/>
+        <path d="M117.8,0 C118.1,100 120.5,200 116.9,300" stroke="#94806a" stroke-opacity="0.16" stroke-width="2.2"/>
+        <path d="M128.2,0 C123.6,100 127.4,200 125.7,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.79"/>
+        <path d="M138.0,0 C135.5,100 135.4,200 135.1,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="1.0"/>
+        <path d="M143.9,0 C148.2,100 144.6,200 148.8,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="0.71"/>
+        <path d="M150.8,0 C153.2,100 150.7,200 146.7,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.12"/>
+        <path d="M156.6,0 C155.0,100 158.2,200 159.6,300" stroke="#a8977e" stroke-opacity="0.12" stroke-width="1.32"/>
+        <path d="M165.0,0 C166.9,100 162.7,200 169.2,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.02"/>
+        <path d="M175.2,0 C176.9,100 170.6,200 179.2,300" stroke="#94806a" stroke-opacity="0.22" stroke-width="2.18"/>
+        <path d="M180.5,0 C177.2,100 181.9,200 181.2,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="1.13"/>
+        <path d="M189.4,0 C193.6,100 184.5,200 193.2,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="0.77"/>
+        <path d="M194.6,0 C195.1,100 198.4,200 191.6,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.23"/>
+        <path d="M203.2,0 C202.9,100 203.5,200 198.5,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.31"/>
+        <path d="M207.9,0 C209.0,100 204.3,200 206.5,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="0.99"/>
+        <path d="M217.0,0 C220.3,100 212.9,200 217.4,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="0.61"/>
+        <path d="M223.8,0 C223.7,100 228.5,200 219.8,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="0.85"/>
+        <path d="M229.0,0 C228.3,100 232.6,200 231.8,300" stroke="#a8977e" stroke-opacity="0.09" stroke-width="1.31"/>
+        <path d="M233.9,0 C237.3,100 233.1,200 236.9,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.76"/>
+        <path d="M239.4,0 C239.3,100 237.8,200 239.8,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="0.74"/>
+        <path d="M249.3,0 C249.7,100 249.2,200 251.5,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.6"/>
+        <path d="M256.7,0 C255.3,100 259.4,200 261.6,300" stroke="#94806a" stroke-opacity="0.21" stroke-width="1.6"/>
+        <path d="M264.9,0 C269.0,100 264.6,200 269.0,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="1.09"/>
+        <path d="M271.3,0 C270.7,100 267.7,200 274.0,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.23"/>
+        <path d="M278.0,0 C274.4,100 281.1,200 274.8,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="0.71"/>
+        <path d="M287.9,0 C289.1,100 283.8,200 286.9,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="1.06"/>
+        <path d="M298.0,0 C296.0,100 293.2,200 293.2,300" stroke="#94806a" stroke-opacity="0.17" stroke-width="1.92"/>
+        <path d="M308.2,0 C312.7,100 304.8,200 309.0,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.24"/>
+        <path d="M315.7,0 C320.4,100 311.9,200 317.2,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.35"/>
+        <path d="M324.2,0 C322.2,100 328.5,200 323.3,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.09"/>
+        <path d="M332.3,0 C329.6,100 330.6,200 333.6,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="1.16"/>
+        <path d="M342.8,0 C346.0,100 340.6,200 341.9,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.92"/>
+        <path d="M347.4,0 C348.5,100 346.0,200 351.9,300" stroke="#94806a" stroke-opacity="0.2" stroke-width="1.83"/>
+        <path d="M355.6,0 C360.5,100 359.8,200 356.6,300" stroke="#94806a" stroke-opacity="0.22" stroke-width="1.45"/>
+        <path d="M362.0,0 C366.3,100 365.9,200 364.8,300" stroke="#94806a" stroke-opacity="0.17" stroke-width="1.61"/>
+        <path d="M367.4,0 C364.0,100 370.3,200 369.2,300" stroke="#94806a" stroke-opacity="0.22" stroke-width="1.64"/>
+        <path d="M375.1,0 C371.7,100 371.1,200 370.4,300" stroke="#a8977e" stroke-opacity="0.09" stroke-width="0.81"/>
+        <path d="M381.5,0 C379.4,100 385.4,200 383.5,300" stroke="#94806a" stroke-opacity="0.22" stroke-width="1.45"/>
+        <path d="M390.4,0 C392.6,100 391.0,200 392.3,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="1.36"/>
+        <path d="M399.3,0 C402.7,100 399.1,200 395.0,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="1.0"/>
+        <path d="M404.8,0 C406.6,100 408.4,200 403.1,300" stroke="#a8977e" stroke-opacity="0.08" stroke-width="0.8"/>
+        <path d="M411.6,0 C406.8,100 416.2,200 408.1,300" stroke="#a8977e" stroke-opacity="0.11" stroke-width="0.62"/>
+        <path d="M417.0,0 C417.5,100 416.8,200 419.2,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="1.26"/>
+        <path d="M422.7,0 C426.9,100 427.1,200 421.5,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.4"/>
+        <path d="M432.2,0 C433.4,100 436.3,200 430.3,300" stroke="#a8977e" stroke-opacity="0.07" stroke-width="1.07"/>
+        <path d="M440.6,0 C441.9,100 438.2,200 444.2,300" stroke="#a8977e" stroke-opacity="0.06" stroke-width="1.08"/>
+        <path d="M449.1,0 C447.5,100 452.4,200 453.0,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.32"/>
+        <path d="M458.9,0 C459.9,100 459.2,200 463.8,300" stroke="#a8977e" stroke-opacity="0.1" stroke-width="1.13"/>
+        <path d="M465.6,0 C466.1,100 466.6,200 463.1,300" stroke="#94806a" stroke-opacity="0.18" stroke-width="1.97"/>
+        <path d="M471.3,0 C473.3,100 467.5,200 476.1,300" stroke="#94806a" stroke-opacity="0.21" stroke-width="2.03"/>
+    </svg>
+    <div class="frame"></div>
+    <div class="wrap">
+      <div class="bars"><span></span><span></span><span></span></div>
+      <h1>KiriSQL</h1>
+    </div>
+    <div class="status">起動中…</div>
+    <div class="ver" id="ver"></div>
+    <script src="splash.js"></script>
+  </body>
+</html>
