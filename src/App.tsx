@@ -30,6 +30,7 @@ import { StatusProvider, useSetStatus } from "./context/StatusContext";
 import { formatBasicSql } from "./excelClipboard";
 import { useAppMenu } from "./hooks/useAppMenu";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import { UpdateModal } from "./components/UpdateModal";
 import { useConnectionSharing } from "./hooks/useConnectionSharing";
 import { useFileActions } from "./hooks/useFileActions";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
@@ -82,7 +83,7 @@ const Workspace: React.FC = () => {
   const layout = useSplitLayout();
   const popups = usePopupMenus();
   const modals = useModals();
-  const { checkForUpdates } = useAppUpdater();
+  const { checkForUpdates, updateDialog, installUpdate, closeUpdateDialog } = useAppUpdater();
   const sharing = useConnectionSharing();
   const editorRef = useRef<SqlEditorHandle | null>(null);
 
@@ -614,6 +615,10 @@ const Workspace: React.FC = () => {
           onCancel={exec.cancelSafety}
           onConfirm={exec.confirmSafety}
         />
+      )}
+
+      {updateDialog && (
+        <UpdateModal state={updateDialog} onInstall={() => void installUpdate()} onClose={closeUpdateDialog} />
       )}
 
       <WindowResizeEdges />
