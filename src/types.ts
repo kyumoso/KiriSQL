@@ -21,6 +21,8 @@ export interface ConnectionProfile {
   sshPort: number;
   sshUser: string;
   sshIdentityFile: string;
+  /** TLS に失敗したとき暗号化なしで再接続するか（未設定は true 扱い。本番タグでは常に再接続しない） */
+  allowTlsFallback?: boolean;
 }
 
 export interface ColumnMeta {

@@ -46,6 +46,7 @@ const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
   sshPort: 22,
   sshUser: "",
   sshIdentityFile: "~/.ssh/id_ed25519",
+  allowTlsFallback: true,
 });
 
 export const ConnectionModal: React.FC<ConnectionModalProps> = ({
@@ -72,6 +73,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
   const active = list[activeIndex] ?? list[0];
+  // 本番タグ（SSH トンネルなし）はバックエンド側で常に暗号化なし再接続を拒否するので、チェックを固定する
+  const tlsFallbackLocked =
+    active?.environment === "prod" && !active?.useSshTunnel;
 
   const updateActive = (patch: Partial<ConnectionProfile>) => {
     setList((prev) =>
@@ -497,6 +501,29 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                           }
                         />
                         パスワードを保存する（未チェック時は接続時にパスワード入力ダイアログを表示）
+                      </label>
+                      <label
+                        title={
+                          tlsFallbackLocked
+                            ? "本番 (prod) タグの接続は、SSH トンネル経由を除き暗号化なしでは接続しません"
+                            : undefined
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={
+                            !tlsFallbackLocked &&
+                            active.allowTlsFallback !== false
+                          }
+                          disabled={tlsFallbackLocked}
+                          onChange={(e) =>
+                            updateActive({ allowTlsFallback: e.target.checked })
+                          }
+                        />
+                        TLS に失敗したら暗号化なしで再接続する
+                        {tlsFallbackLocked
+                          ? "（本番タグでは無効）"
+                          : "（オフにすると暗号化できないときは接続エラーにします）"}
                       </label>
                     </div>
                   </>

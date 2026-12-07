@@ -58,6 +58,14 @@ pub struct ConnectionProfile {
     pub ssh_user: String,
     #[serde(default)]
     pub ssh_identity_file: String,
+    /// TLS ハンドシェイクに失敗したとき、暗号化なしで再接続してよいか。
+    /// 既存の接続設定（項目なし）は従来どおり許可。本番 (prod) タグでは常に再接続しない。
+    #[serde(default = "default_true")]
+    pub allow_tls_fallback: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
