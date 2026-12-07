@@ -5,6 +5,7 @@ mod share;
 mod sql_utils;
 mod ssh;
 mod storage;
+mod window_place;
 
 use db::AppState;
 use models::{
@@ -408,6 +409,7 @@ fn open_splash_window(app: &AppHandle) {
         // Windows / Linux ではアプリメニューが全ウィンドウに付くので、スプラッシュからは外す
         Ok(win) => {
             let _ = win.remove_menu();
+            place_splash_on_main_monitor(app, &win);
         }
         Err(_) => {
             reveal_main_window(app);
@@ -419,6 +421,60 @@ fn open_splash_window(app: &AppHandle) {
         std::thread::sleep(std::time::Duration::from_secs(10));
         reveal_main_window(&handle);
     });
+}
+
+/// メインウィンドウ（前回終了時の位置に復元済み）が出るモニターの中央へスプラッシュを移す。
+/// `.center()` だけだと常にプライマリ（ノート PC 本体側）の画面に出てしまうため。
+fn place_splash_on_main_monitor(app: &AppHandle, splash: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(pos), Ok(size), Ok(scale)) = (
+        main.outer_position(),
+        main.outer_size(),
+        main.scale_factor(),
+    ) else {
+        return;
+    };
+    let Ok(monitors) = main.available_monitors() else {
+        return;
+    };
+    // モニター座標は OS ごとに単位が違う（macOS は論理座標が全画面共通、Windows / Linux は物理座標）
+    let main_center = window_place::Point {
+        x: pos.x as f64 + size.width as f64 / 2.0,
+        y: pos.y as f64 + size.height as f64 / 2.0,
+    };
+    let screens: Vec<window_place::Screen> = monitors
+        .iter()
+        .map(|m| window_place::Screen {
+            x: m.position().x as f64,
+            y: m.position().y as f64,
+            width: m.size().width as f64,
+            height: m.size().height as f64,
+            scale: m.scale_factor(),
+        })
+        .collect();
+    let splash_size = window_place::Size {
+        width: 480.0,
+        height: 300.0,
+    };
+    if let Some(p) = window_place::centered_on_window_screen(
+        &screens,
+        main_center,
+        scale,
+        splash_size,
+        cfg!(target_os = "macos"),
+    ) {
+        if cfg!(target_os = "macos") {
+            let _ = splash.set_position(tauri::LogicalPosition::new(p.x, p.y));
+        } else {
+            let _ = splash.set_position(tauri::PhysicalPosition::new(
+                p.x.round() as i32,
+                p.y.round() as i32,
+            ));
+        }
+    }
 }
 
 static MAIN_REVEALED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -523,6 +579,17 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // メインウィンドウの位置・サイズを覚えておき、次回も同じモニターに出す。
+        // 表示状態は復元しない（スプラッシュの後で app_ready が出すため）。
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .with_denylist(&["splash"])
+                .build(),
+        )
         .manage(AppState::new())
         .manage(share::PendingOpenFiles::default())
         .setup(|app| {
