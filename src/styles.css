@@ -281,13 +281,15 @@ body,
 
 .tree-schemas {
   padding-left: 14px;
-  border-left: 1px dotted var(--border);
+  /* 点線は WebKit で点ごとの線描画になり、長いリストだと GPU プロセスが固まるため背景パターンで描く */
+  background: linear-gradient(var(--border) 50%, transparent 50%) left top / 1px 2px repeat-y;
   margin-left: 11px;
 }
 
 .tree-subfolders {
   padding-left: 12px;
-  border-left: 1px dotted var(--border);
+  /* 点線は WebKit で点ごとの線描画になり、長いリストだと GPU プロセスが固まるため背景パターンで描く */
+  background: linear-gradient(var(--border) 50%, transparent 50%) left top / 1px 2px repeat-y;
   margin-left: 7px;
 }
 
@@ -327,7 +329,8 @@ body,
 
 .tree-table-list {
   padding-left: 14px;
-  border-left: 1px dotted var(--border);
+  /* 点線は WebKit で点ごとの線描画になり、長いリストだと GPU プロセスが固まるため背景パターンで描く */
+  background: linear-gradient(var(--border) 50%, transparent 50%) left top / 1px 2px repeat-y;
   margin-left: 7px;
 }
 
@@ -2383,6 +2386,8 @@ body,
   fill: none;
   stroke: transparent;
   stroke-width: 11;
+  /* 当たり判定専用。描画はしない（pointer-events: stroke は visibility に関係なく効く） */
+  visibility: hidden;
   pointer-events: stroke;
   cursor: help;
 }
