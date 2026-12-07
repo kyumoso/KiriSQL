@@ -1,0 +1,26 @@
+name: Windows check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Prepare frontend dist placeholder
+        shell: bash
+        run: mkdir -p dist
+      - name: Build (lib)
+        working-directory: src-tauri
+        run: cargo build --lib
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test --lib

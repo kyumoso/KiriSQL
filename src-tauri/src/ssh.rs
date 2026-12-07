@@ -60,6 +60,31 @@ fn prepare_identity_file(path: &Path) -> Result<(PathBuf, Option<PathBuf>), Stri
     Ok((path.to_path_buf(), None))
 }
 
+/// OS ごとに ssh 実行ファイルを解決する。
+/// - macOS / Linux: /usr/bin/ssh があれば優先し、無ければ PATH 上の `ssh`
+/// - Windows: 標準添付の OpenSSH クライアント（System32\OpenSSH\ssh.exe）があれば優先し、無ければ PATH 上の `ssh.exe`
+fn resolve_ssh_program() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let system_root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let builtin = system_root.join("System32").join("OpenSSH").join("ssh.exe");
+        if builtin.exists() {
+            return builtin;
+        }
+        PathBuf::from("ssh.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        let builtin = PathBuf::from("/usr/bin/ssh");
+        if builtin.exists() {
+            return builtin;
+        }
+        PathBuf::from("ssh")
+    }
+}
+
 impl SshTunnelGuard {
     pub fn start(
         ssh_host: &str,
@@ -93,7 +118,14 @@ impl SshTunnelGuard {
             format!("{user_trimmed}@{host_trimmed}")
         };
 
-        let mut cmd = Command::new("/usr/bin/ssh");
+        let mut cmd = Command::new(resolve_ssh_program());
+        #[cfg(windows)]
+        {
+            // GUI アプリから起動した際に黒いコンソールウィンドウが出ないようにする
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         cmd.arg("-N")
             .arg("-L")
             .arg(&forward_spec)
@@ -136,6 +168,13 @@ impl SshTunnelGuard {
             Err(e) => {
                 if let Some(tmp) = temp_key_path.take() {
                     let _ = fs::remove_file(tmp);
+                }
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    return Err(if cfg!(windows) {
+                        "ssh コマンドが見つかりません。Windows の「設定 → システム → オプション機能」から「OpenSSH クライアント」を追加してください。".to_string()
+                    } else {
+                        "ssh コマンドが見つかりません。OpenSSH クライアントをインストールしてください。".to_string()
+                    });
                 }
                 return Err(format!("SSHプロセス起動失敗: {e}"));
             }
@@ -185,5 +224,24 @@ impl Drop for SshTunnelGuard {
         if let Some(tmp) = self.temp_key_path.take() {
             let _ = fs::remove_file(tmp);
         }
+    }
+}
+
+/// Windows 版で SSH トンネルが使えるかの確認（CI の windows-latest で実行）
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// OS 標準の ssh クライアントが解決できること（Windows では System32\OpenSSH\ssh.exe）
+    #[test]
+    fn resolves_runnable_ssh_program() {
+        let prog = resolve_ssh_program();
+        let out = Command::new(&prog)
+            .arg("-V")
+            .output()
+            .unwrap_or_else(|e| panic!("{} を起動できません: {e}", prog.display()));
+        let banner = String::from_utf8_lossy(&out.stderr).to_string()
+            + &String::from_utf8_lossy(&out.stdout);
+        assert!(banner.contains("OpenSSH"), "{}: {banner}", prog.display());
     }
 }

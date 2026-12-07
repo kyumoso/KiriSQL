@@ -4,10 +4,14 @@ macOS / Windows 対応のデスクトップ SQL クライアント（Tauri v2 + 
 
 ## ダウンロード
 
-最新版のインストーラは、このリポジトリの **Releases**（右サイドバーの **Releases → Latest**）からダウンロードできます。
+最新版のインストーラはこちらから直接ダウンロードできます。
 
-- **macOS**：`KiriSQL_x.x.x_universal.dmg`（Apple Silicon / Intel 両対応）
-- **Windows**：`KiriSQL_x.x.x_x64-setup.exe`
+| OS | ダウンロード |
+| --- | --- |
+| macOS（Apple Silicon / Intel 両対応） | [**KiriSQL_universal.dmg**](https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_universal.dmg) |
+| Windows（64bit） | [**KiriSQL_x64-setup.exe**](https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_x64-setup.exe) |
+
+過去のバージョンや更新内容は [Releases](https://github.com/kyumoso/KiriSQL/releases) をご覧ください。
 
 > **macOS で初回起動時に警告が出る場合（未公証ビルド）**
 > アプリを右クリックして「開く」を選ぶか、ターミナルで以下を実行してください。
@@ -52,6 +56,6 @@ macOS 向け本番ビルド（`/Applications/KiriSQL.app` へ自動配置）：
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：鍵作成時に設定したパスワード（空の場合は未設定でも可）
 4. `package.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml` のバージョンを更新し、タグを push すると GitHub Actions が macOS（`.dmg`）・Windows（`.exe`）・`latest.json` を自動ビルドして Releases に公開します。
    ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v1.0.0
+   git push origin v1.0.0
    ```

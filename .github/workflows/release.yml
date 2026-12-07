@@ -46,6 +46,7 @@ jobs:
         run: npm ci
 
       - name: Build and publish Tauri release
+        id: tauri
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,3 +59,23 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      # README の「最新版ダウンロード」リンク用に、バージョン番号なしのファイル名でも添付する
+      #   https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_universal.dmg
+      #   https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_x64-setup.exe
+      - name: Upload version-less installer aliases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.tauri.outputs.appVersion }}
+        run: |
+          set -euo pipefail
+          mkdir -p alias
+          if [ "${{ matrix.platform }}" = "macos-latest" ]; then
+            src="src-tauri/target/universal-apple-darwin/release/bundle/dmg/KiriSQL_${VERSION}_universal.dmg"
+            cp "$src" alias/KiriSQL_universal.dmg
+          else
+            src="src-tauri/target/release/bundle/nsis/KiriSQL_${VERSION}_x64-setup.exe"
+            cp "$src" alias/KiriSQL_x64-setup.exe
+          fi
+          gh release upload "v${VERSION}" alias/* --clobber --repo "${{ github.repository }}"

@@ -1,6 +1,6 @@
 [package]
 name = "kirisql"
-version = "0.1.0"
+version = "1.0.0"
 description = "KiriSQL - Rust + TypeScript (Tauri v2) Desktop SQL Client"
 authors = ["KiriSQL"]
 edition = "2021"
@@ -27,3 +27,6 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
