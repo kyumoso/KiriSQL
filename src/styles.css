@@ -2253,7 +2253,7 @@ body,
   border-radius: 6px;
   cursor: pointer;
   user-select: none;
-  transition: opacity 0.15s, border-color 0.15s, background-color 0.15s;
+  transition: border-color 0.15s, background-color 0.15s;
 }
 
 .er-card:hover {
@@ -2325,16 +2325,23 @@ body,
   color: var(--er-mut);
 }
 
-.er-dg.focus .er-card,
-.er-dg.search .er-card {
-  opacity: 0.24;
+/* 強調時に他のカードを薄くする。opacity だとカードごとに透明レイヤーが作られ、
+   全スキーマ表示（カード数千枚）で WebKit の GPU プロセスが固まるため、半透明の覆いで代用する */
+.er-dg.focus .er-card::after,
+.er-dg.search .er-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--er-frame) 76%, transparent);
+  pointer-events: none;
 }
 
-.er-dg.focus .er-card.on,
-.er-dg.focus .er-card.par,
-.er-dg.focus .er-card.chi,
-.er-dg.search:not(.focus) .er-card.hit {
-  opacity: 1;
+.er-dg.focus .er-card.on::after,
+.er-dg.focus .er-card.par::after,
+.er-dg.focus .er-card.chi::after,
+.er-dg.search:not(.focus) .er-card.hit::after {
+  content: none;
 }
 
 .er-card.on {
@@ -2366,55 +2373,24 @@ body,
   color: var(--er-chid);
 }
 
-.er-rel .er-w {
-  fill: none;
-  stroke: var(--er-wire);
-  stroke-width: 1.3;
+.er-wire-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
-.er-rel .er-mk {
-  fill: none;
-  stroke: var(--er-wire);
-  stroke-width: 1.3;
-}
-
-.er-rel circle.er-mk {
-  fill: var(--er-frame);
-}
-
+/* 関係線は canvas に描く。SVG 側はホバー判定専用で描画しない
+   （pointer-events: stroke は visibility に関係なく効く） */
 .er-rel .er-hit {
   fill: none;
   stroke: transparent;
   stroke-width: 11;
-  /* 当たり判定専用。描画はしない（pointer-events: stroke は visibility に関係なく効く） */
   visibility: hidden;
   pointer-events: stroke;
   cursor: help;
-}
-
-.er-rel.inf .er-w {
-  stroke-dasharray: 5 4;
-}
-
-.er-dg.focus .er-rel {
-  opacity: 0.13;
-}
-
-.er-dg.focus .er-rel.hp,
-.er-dg.focus .er-rel.hc {
-  opacity: 1;
-}
-
-.er-rel.hp .er-w,
-.er-rel.hp .er-mk {
-  stroke: var(--er-par);
-  stroke-width: 2.4;
-}
-
-.er-rel.hc .er-w,
-.er-rel.hc .er-mk {
-  stroke: var(--er-chi);
-  stroke-width: 2.4;
 }
 
 .er-minimap {

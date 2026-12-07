@@ -45,6 +45,8 @@ interface WireGeom {
   mkPath: string;
   circle: { cx: number; cy: number } | null;
   tip: string;
+  /** 線の外接矩形（図の座標）。画面外の線を描かないために使う */
+  bx: [number, number, number, number];
 }
 
 const MIN_Z = 0.14;
@@ -114,6 +116,9 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
   const boxesRef = useRef<Record<string, CardBox>>({});
   const dgSizeRef = useRef<{ w: number; h: number }>({ w: 1200, h: 800 });
   const geomSigRef = useRef<string>("");
+  const wireCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wireFgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scheduleWireDrawRef = useRef<() => void>(() => {});
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -266,6 +271,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       viewportRef.current.style.backgroundPosition = `${x}px ${y}px`;
     }
     updateMinimapVp();
+    scheduleWireDrawRef.current();
   }, [updateMinimapVp]);
 
   const zoomAt = useCallback(
@@ -432,13 +438,25 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const p1 = x1 + s1 * M;
       const p2 = x2 + s2 * M;
       let d: string;
+      let c1: number;
+      let c2: number;
       if (s1 === s2) {
         const k = s1 * (30 + Math.abs(y2 - y1) * 0.1);
-        d = `M${x1},${y1}H${p1}C${p1 + k},${y1} ${p2 + k},${y2} ${p2},${y2}H${x2}`;
+        c1 = p1 + k;
+        c2 = p2 + k;
       } else {
         const dx = Math.max(28, Math.abs(p2 - p1) * 0.45);
-        d = `M${x1},${y1}H${p1}C${p1 + s1 * dx},${y1} ${p2 + s2 * dx},${y2} ${p2},${y2}H${x2}`;
+        c1 = p1 + s1 * dx;
+        c2 = p2 + s2 * dx;
       }
+      d = `M${x1},${y1}H${p1}C${c1},${y1} ${c2},${y2} ${p2},${y2}H${x2}`;
+      const PAD = 20;
+      const bx: [number, number, number, number] = [
+        Math.min(x1, x2, p1, p2, c1, c2) - PAD,
+        Math.min(y1, y2) - PAD,
+        Math.max(x1, x2, p1, p2, c1, c2) + PAD,
+        Math.max(y1, y2) + PAD,
+      ];
       const mkPath =
         `M${x1 + s1 * 11},${y1}L${x1},${y1 - 5.5}` +
         `M${x1 + s1 * 11},${y1}L${x1},${y1 + 5.5}` +
@@ -448,7 +466,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const tip =
         `${rel.ch}.${rel.col || "?"} → ${rel.pa}.${rel.rc}` +
         (rel.k === "inf" ? `（推定${rel.why ? `：${rel.why}` : ""}）` : "");
-      return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip };
+      return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip, bx };
     });
 
     // ウィンドウのリサイズなどで呼ばれても形が変わっていなければ SVG を作り直さない。
@@ -496,6 +514,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       vpRafId = requestAnimationFrame(() => {
         if (!didInitialFitRef.current) measureAndBuildWires();
         else updateMinimapVp();
+        scheduleWireDrawRef.current();
       });
     });
     dgRo.observe(dg);
@@ -868,20 +887,139 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     );
   }, [indexes, pinnedTable]);
 
-  // Split wires into non-highlighted first, highlighted second so active wires render on top
-  const { bgWires, fgWires } = useMemo(() => {
-    const bg: WireGeom[] = [];
-    const fg: WireGeom[] = [];
-    for (const w of layoutGeom.wires) {
-      if (focusState.relCls.has(w.idx)) fg.push(w);
-      else bg.push(w);
-    }
-    return { bgWires: bg, fgWires: fg };
-  }, [layoutGeom.wires, focusState.relCls]);
+  // 関係線は SVG ではなく 1 枚の canvas に、画面に見えている分だけ描く。
+  // 全スキーマ表示では線が数千本になり、SVG のままだと macOS の WebKit で
+  // ウィンドウを広げた時などに GPU プロセスが固まり、画面全体が真っ暗になるため。
+  const wirePaths = useMemo(
+    () =>
+      layoutGeom.wires.map((w) => ({
+        w,
+        line: new Path2D(w.d),
+        mk: new Path2D(w.mkPath),
+      })),
+    [layoutGeom.wires]
+  );
+  const wireDrawStateRef = useRef({ wirePaths, relCls: focusState.relCls, hasFocus: focusState.hasFocus });
+  wireDrawStateRef.current = { wirePaths, relCls: focusState.relCls, hasFocus: focusState.hasFocus };
 
+  const drawWires = useCallback(() => {
+    const canvas = wireCanvasRef.current;
+    const fgCanvas = wireFgCanvasRef.current;
+    const wrap = viewportRef.current;
+    if (!canvas || !fgCanvas || !wrap) return;
+    const W = wrap.clientWidth;
+    const H = wrap.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.max(1, Math.round(W * dpr));
+    const ph = Math.max(1, Math.round(H * dpr));
+    const prep = (cv: HTMLCanvasElement) => {
+      if (cv.width !== pw || cv.height !== ph) {
+        cv.width = pw;
+        cv.height = ph;
+      }
+      const c = cv.getContext("2d");
+      if (!c) return null;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, pw, ph);
+      return c;
+    };
+    const bgCtx = prep(canvas);
+    const fgCtx = prep(fgCanvas);
+    if (!bgCtx || !fgCtx) return;
+    let ctx = bgCtx;
+
+    const { x, y, zoom } = viewRef.current;
+    const z = zoom || 1;
+    // 表示中の範囲（図の座標）
+    const vl = -x / z;
+    const vt = -y / z;
+    const vr = vl + W / z;
+    const vb = vt + H / z;
+    const css = getComputedStyle(wrap);
+    const col = (name: string, fb: string) => css.getPropertyValue(name).trim() || fb;
+    const cWire = col("--er-wire", "#b4bcc5");
+    const cPar = col("--er-par", "#00a86b");
+    const cChi = col("--er-chi", "#d6336c");
+    const cFrame = col("--er-frame", "#f6f8fa");
+
+    for (const c of [bgCtx, fgCtx]) {
+      c.setTransform(dpr * z, 0, 0, dpr * z, dpr * x, dpr * y);
+      c.lineCap = "butt";
+      c.lineJoin = "miter";
+    }
+    const { wirePaths: paths, relCls, hasFocus } = wireDrawStateRef.current;
+    // 縮小しすぎて記号が判読できないときは描かない（描画量を減らす）
+    const drawMarks = z >= 0.3;
+
+    const drawOne = (
+      p: (typeof paths)[number],
+      color: string,
+      width: number
+    ) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(p.w.k === "inf" ? [5, 4] : []);
+      ctx.stroke(p.line);
+      if (!drawMarks) return;
+      ctx.setLineDash([]);
+      ctx.stroke(p.mk);
+      if (p.w.circle) {
+        ctx.beginPath();
+        ctx.arc(p.w.circle.cx, p.w.circle.cy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = cFrame;
+        ctx.fill();
+        ctx.stroke();
+      }
+    };
+
+    const visible = (p: (typeof paths)[number]) => {
+      const [l, t, r, b] = p.w.bx;
+      return r >= vl && l <= vr && b >= vt && t <= vb;
+    };
+
+    ctx.globalAlpha = hasFocus ? 0.13 : 1;
+    for (const p of paths) {
+      if (relCls.has(p.w.idx) || !visible(p)) continue;
+      drawOne(p, cWire, 1.3);
+    }
+    ctx.globalAlpha = 1;
+    // 強調中の線はカードの上の canvas に描く（薄くしたカードの下に隠れないように）
+    ctx = fgCtx;
+    for (const p of paths) {
+      const hl = relCls.get(p.w.idx);
+      if (!hl || !visible(p)) continue;
+      drawOne(p, hl === "hp" ? cPar : cChi, 2.4);
+    }
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    scheduleWireDrawRef.current = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        drawWires();
+      });
+    };
+    return () => {
+      cancelAnimationFrame(raf);
+      scheduleWireDrawRef.current = () => {};
+    };
+  }, [drawWires]);
+
+  // 線の形・強調表示が変わったら描き直す。テーマ切替（html の data-theme）でも色を取り直す
+  useEffect(() => {
+    scheduleWireDrawRef.current();
+  }, [wirePaths, focusState]);
+  useEffect(() => {
+    const mo = new MutationObserver(() => scheduleWireDrawRef.current());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => mo.disconnect();
+  }, []);
+
+  // SVG にはホバー判定用の透明な線だけを置く（描画はしない）
   const renderWire = (w: WireGeom) => {
-    const hl = focusState.relCls.get(w.idx);
-    const cls = `er-rel${w.k === "inf" ? " inf" : ""}${hl ? ` ${hl}` : ""}`;
+    const cls = `er-rel${w.k === "inf" ? " inf" : ""}`;
     return (
       <g
         key={w.idx}
@@ -891,9 +1029,6 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
         }}
         onMouseLeave={() => setHoverFocus(null)}
       >
-        <path className="er-w" d={w.d} />
-        <path className="er-mk" d={w.mkPath} />
-        {w.circle && <circle className="er-mk" cx={w.circle.cx} cy={w.circle.cy} r={3.2} />}
         <path className="er-hit" d={w.d}>
           <title>{w.tip}</title>
         </path>
@@ -1098,6 +1233,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
             <div className="er-empty">表示できるテーブルがありません。</div>
           ) : (
             <>
+              <canvas ref={wireCanvasRef} className="er-wire-canvas" aria-hidden="true" />
               <div className="er-stage" ref={stageRef}>
                 <div
                   ref={dgRef}
@@ -1107,8 +1243,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
                   onMouseLeave={() => setHoverFocus(null)}
                 >
                   <svg className="er-wires" aria-hidden="true">
-                    {bgWires.map(renderWire)}
-                    {fgWires.map(renderWire)}
+                    {layoutGeom.wires.map(renderWire)}
                   </svg>
 
                   {displayCols.map(([colTitle, ids]) => (
@@ -1211,6 +1346,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
                   ))}
                 </div>
               </div>
+              <canvas ref={wireFgCanvasRef} className="er-wire-canvas" aria-hidden="true" />
 
               {pinnedId && pinnedTable && (
                 <aside className="er-sheet" aria-live="polite">
