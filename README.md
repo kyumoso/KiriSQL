@@ -54,8 +54,4 @@ macOS 向け本番ビルド（`/Applications/KiriSQL.app` へ自動配置）：
 3. GitHub リポジトリの **Settings → Secrets and variables → Actions** に以下を登録します。
    - `TAURI_SIGNING_PRIVATE_KEY`：`~/.tauri/kirisql.key` の中身
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：鍵作成時に設定したパスワード（空の場合は未設定でも可）
-4. `package.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml` のバージョンを更新し、タグを push すると GitHub Actions が macOS（`.dmg`）・Windows（`.exe`）・`latest.json` を自動ビルドして Releases に公開します。
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
+4. `package.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml` のバージョンを更新した PR を main にマージすると、GitHub Actions がそのバージョンのタグ（例：`v1.0.1`）がまだ無い場合に限り、タグを作成して macOS（`.dmg`）・Windows（`.exe`）・`latest.json` を自動ビルドし Releases に公開します。バージョンを上げていないマージではリリースは走りません（手動でタグを push しても実行できます）。
