@@ -1,0 +1,237 @@
+import type { RefObject } from "react";
+import {
+  AlignLeft,
+  ArrowLeftRight,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardPaste,
+  Copy,
+  Download,
+  FolderOpen,
+  GitCompare,
+  Hash,
+  HelpCircle,
+  IndentDecrease,
+  IndentIncrease,
+  Network,
+  Play,
+  Redo2,
+  RotateCcw,
+  Save,
+  Scissors,
+  Undo2,
+} from "lucide-react";
+import type { ExecMode } from "../../hooks/useSqlExecution";
+import type { SqlEditorHandle } from "../SqlEditorPane";
+
+const EXEC_MODE_LABEL: Record<ExecMode, string> = {
+  caret: "キャレット位置",
+  from_caret: "キャレット以降",
+  all: "先頭からすべて",
+  procedure: "プロシージャ",
+};
+
+const EXEC_MODE_MENU: [ExecMode, string][] = [
+  ["caret", "キャレット位置 (標準)"],
+  ["from_caret", "キャレット位置以降"],
+  ["all", "先頭からすべて"],
+  ["procedure", "プロシージャ (全体)"],
+];
+
+interface Props {
+  editorRef: RefObject<SqlEditorHandle | null>;
+  hasProfile: boolean;
+  hasSession: boolean;
+  isExecuting: boolean;
+  inTransaction: boolean;
+  execMode: ExecMode;
+  runMenuOpen: boolean;
+  rollbackOnError: boolean;
+  onToggleRunMenu: () => void;
+  onChangeExecMode: (mode: ExecMode) => void;
+  onChangeRollbackOnError: (value: boolean) => void;
+  onOpenSql: () => void;
+  onSaveSql: () => void;
+  onExecute: () => void;
+  onCancelExecution: () => void;
+  onOpenCsv: () => void;
+  onExplain: () => void;
+  onOpenCompare: () => void;
+  onCommit: () => void;
+  onRollback: () => void;
+  onFormat: () => void;
+  onOpenEr: () => void;
+  onOpenDump: () => void;
+}
+
+/** SQLエディタ上のアイコンツールバー（実行ボタン・編集・トランザクション操作など） */
+export function QueryToolbar(p: Props) {
+  const editor = () => p.editorRef.current;
+  return (
+    <div className="a5-query-icon-bar">
+      <button className="icon-mini-btn" title="SQLファイルを開く (⌘O)" onClick={p.onOpenSql}>
+        <FolderOpen size={14} className="ico-amber" />
+      </button>
+      <button className="icon-mini-btn" title="SQLをファイルへ保存 (⌘S)" onClick={p.onSaveSql}>
+        <Save size={14} className="ico-blue" />
+      </button>
+      <span className="bar-sep" />
+      <div className="split-run-wrap">
+        <button
+          className="split-run-main"
+          disabled={p.isExecuting}
+          onClick={p.onExecute}
+          title="SQL実行 (⌘Return / F5)"
+        >
+          <Play size={11} className="ico-green" fill="#28b45c" />
+          <span>{p.isExecuting ? "実行中..." : EXEC_MODE_LABEL[p.execMode]}</span>
+        </button>
+        <button
+          className="split-run-drop"
+          disabled={p.isExecuting}
+          title="SQL実行モードを切替"
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onToggleRunMenu();
+          }}
+        >
+          <ChevronDown size={11} />
+        </button>
+        {p.runMenuOpen && (
+          <div className="popup-menu left-align" onClick={(e) => e.stopPropagation()}>
+            {EXEC_MODE_MENU.map(([m, lbl]) => (
+              <button
+                key={m}
+                className={`popup-item ${p.execMode === m ? "selected" : ""}`}
+                onClick={() => p.onChangeExecMode(m)}
+              >
+                <span className="popup-item-label">
+                  <span className="popup-check">{p.execMode === m ? "✓" : ""}</span>
+                  {lbl}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {p.isExecuting && (
+        <button
+          className="mini-pill danger"
+          onClick={p.onCancelExecution}
+          title="実行中のSQLを中断して接続をリセットします"
+        >
+          中断
+        </button>
+      )}
+      <span className="bar-sep" />
+      <button className="icon-mini-btn" title="CSV / TSV ⇔ INSERT 文 変換 (⌥⌘I)" onClick={p.onOpenCsv}>
+        <ArrowLeftRight size={14} className="ico-green" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="EXPLAIN 実行計画を取得 (⌘E)"
+        disabled={!p.hasProfile}
+        onClick={p.onExplain}
+      >
+        <HelpCircle size={14} className="ico-purple" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="SQLの比較実行 (処理前/処理後 差分ハイライト)"
+        disabled={!p.hasSession}
+        onClick={p.onOpenCompare}
+      >
+        <GitCompare size={14} className="ico-blue" />
+      </button>
+      <span className="bar-sep" />
+      <button className="icon-mini-btn" title="元に戻す (⌘Z)" onClick={() => editor()?.undo()}>
+        <Undo2 size={14} className="ico-amber" />
+      </button>
+      <button className="icon-mini-btn" title="やり直す (⇧⌘Z)" onClick={() => editor()?.redo()}>
+        <Redo2 size={14} className="ico-green" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="切り取り (⌘X)"
+        onClick={() => {
+          editor()?.focus();
+          document.execCommand("cut");
+        }}
+      >
+        <Scissors size={14} className="ico-crimson" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="コピー (⌘C)"
+        onClick={() => {
+          editor()?.focus();
+          document.execCommand("copy");
+        }}
+      >
+        <Copy size={14} className="ico-slate" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="貼り付け (⌘V)"
+        onClick={async () => {
+          const txt = await navigator.clipboard.readText().catch(() => "");
+          if (txt) editor()?.insertAtCursor(txt);
+        }}
+      >
+        <ClipboardPaste size={14} className="ico-amber" />
+      </button>
+      <span className="bar-sep" />
+      <button
+        className="icon-mini-btn"
+        title="コミット (COMMIT)"
+        disabled={!p.hasSession || p.isExecuting}
+        onClick={p.onCommit}
+      >
+        <CheckCircle2 size={14} className="ico-green" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="ロールバック (ROLLBACK)"
+        disabled={!p.hasSession || p.isExecuting}
+        onClick={p.onRollback}
+      >
+        <RotateCcw size={14} className="ico-crimson" />
+      </button>
+      <label
+        className={`tx-auto-rb-toggle ${p.rollbackOnError ? "active" : ""}`}
+        title="エラーで停止したとき、開いているトランザクションを自動で ROLLBACK します"
+      >
+        <input
+          type="checkbox"
+          checked={p.rollbackOnError}
+          onChange={(e) => p.onChangeRollbackOnError(e.target.checked)}
+        />
+        <span>エラー時ROLLBACK</span>
+      </label>
+      {p.inTransaction && (
+        <span className="tx-active-badge" title="このタブでは未コミットのトランザクションが開いています">
+          TX 進行中
+        </span>
+      )}
+      <span className="bar-sep" />
+      <button className="icon-mini-btn" title="SQL自動整形 (F9)" onClick={p.onFormat}>
+        <AlignLeft size={14} className="ico-blue" />
+      </button>
+      <button className="icon-mini-btn" title="選択行のコメント切替 (⌘/)" onClick={() => editor()?.toggleComment()}>
+        <Hash size={14} className="ico-green" />
+      </button>
+      <button className="icon-mini-btn" title="インデントを増やす" onClick={() => editor()?.indent()}>
+        <IndentIncrease size={14} className="ico-slate" />
+      </button>
+      <button className="icon-mini-btn" title="インデントを減らす" onClick={() => editor()?.outdent()}>
+        <IndentDecrease size={14} className="ico-slate" />
+      </button>
+      <button className="icon-mini-btn" title="ER図タブを開く (⌘G)" disabled={!p.hasSession} onClick={p.onOpenEr}>
+        <Network size={14} className="ico-purple" />
+      </button>
+      <button className="icon-mini-btn" title="SQLダンプ出力 (⇧⌘B)" disabled={!p.hasSession} onClick={p.onOpenDump}>
+        <Download size={14} className="ico-teal" />
+      </button>
+    </div>
+  );
+}

@@ -30,3 +30,7 @@ dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Secret Service (GNOME キーリング / KWallet) に保存。vendored で libdbus をビルドに同梱する
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored"] }

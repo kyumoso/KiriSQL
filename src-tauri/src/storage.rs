@@ -19,13 +19,13 @@ pub fn load_profiles() -> Vec<ConnectionProfile> {
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(mut list) = serde_json::from_str::<Vec<ConnectionProfile>>(&text) {
             if !list.is_empty() {
-                #[cfg(any(target_os = "macos", windows))]
+                #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
                 {
                     let mut needs_rewrite = false;
                     for p in &mut list {
                         if p.save_password {
                             if !p.password.is_empty() {
-                                // Auto-migrate legacy plaintext password into macOS Keychain / Windows Credential Manager
+                                // Auto-migrate legacy plaintext password into macOS Keychain / Windows Credential Manager / Linux Secret Service
                                 if keychain_set_password(&p.id, &p.password) {
                                     needs_rewrite = true;
                                 }
@@ -300,13 +300,14 @@ fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
             ssh_port: get_u16("sshPort"),
             ssh_user: get_str("sshUser"),
             ssh_identity_file: get_str("sshIdentityFile"),
+            allow_tls_fallback: true,
         });
     }
 
     Ok(result)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 const KEYCHAIN_SERVICE: &str = "jp.kirisql.tauri.credentials";
 
 #[cfg(target_os = "macos")]
@@ -398,33 +399,74 @@ fn keychain_delete_password(profile_id: &str) {
         .status();
 }
 
-// ---- Windows: 資格情報マネージャー (Credential Manager) に保存 ----
+// ---- Windows: 資格情報マネージャー (Credential Manager) / Linux: Secret Service (GNOME キーリング・KWallet など) に保存 ----
+// Linux でキーリングが使えない環境（Secret Service が動いていない等）では保存に失敗し、
+// 従来どおり profiles.json (0600) に残す。一度失敗したらそのプロセスでは再試行しない
+// （D-Bus のタイムアウト待ちが接続ごとに積み重なるのを防ぐ）。
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+static KEYRING_UNAVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(windows, target_os = "linux"))]
+fn keyring_entry(profile_id: &str) -> Option<keyring::Entry> {
+    use std::sync::atomic::Ordering;
+    if KEYRING_UNAVAILABLE.load(Ordering::Relaxed) {
+        return None;
+    }
+    match keyring::Entry::new(KEYCHAIN_SERVICE, profile_id) {
+        Ok(e) => Some(e),
+        Err(e) => {
+            note_keyring_error(&e);
+            None
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn note_keyring_error(err: &keyring::Error) {
+    use std::sync::atomic::Ordering;
+    if matches!(err, keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)) {
+        KEYRING_UNAVAILABLE.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn keychain_set_password(profile_id: &str, password: &str) -> bool {
-    keyring::Entry::new(KEYCHAIN_SERVICE, profile_id)
-        .and_then(|e| e.set_password(password))
-        .is_ok()
+    let Some(entry) = keyring_entry(profile_id) else {
+        return false;
+    };
+    match entry.set_password(password) {
+        Ok(()) => true,
+        Err(e) => {
+            note_keyring_error(&e);
+            false
+        }
+    }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn keychain_get_password(profile_id: &str) -> Option<String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, profile_id)
-        .ok()?
-        .get_password()
-        .ok()
+    match keyring_entry(profile_id)?.get_password() {
+        Ok(p) => Some(p),
+        Err(e) => {
+            note_keyring_error(&e);
+            None
+        }
+    }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn keychain_delete_password(profile_id: &str) {
-    if let Ok(e) = keyring::Entry::new(KEYCHAIN_SERVICE, profile_id) {
-        let _ = e.delete_credential();
+    if let Some(e) = keyring_entry(profile_id) {
+        if let Err(err) = e.delete_credential() {
+            note_keyring_error(&err);
+        }
     }
 }
 
 pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
     let path = config_dir().join("profiles.json");
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
         if let Ok(prev_text) = fs::read_to_string(&path) {
             if let Ok(prev_list) = serde_json::from_str::<Vec<ConnectionProfile>>(&prev_text) {
@@ -441,7 +483,7 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
         .iter()
         .cloned()
         .map(|mut p| {
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             {
                 if p.save_password && !p.password.is_empty() {
                     if keychain_set_password(&p.id, &p.password) {
@@ -452,7 +494,7 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
                     p.password.clear();
                 }
             }
-            #[cfg(not(any(target_os = "macos", windows)))]
+            #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
             {
                 if !p.save_password {
                     p.password.clear();
@@ -515,5 +557,57 @@ mod windows_credential_tests {
         assert_eq!(keychain_get_password(&id).as_deref(), Some(pwd));
         keychain_delete_password(&id);
         assert_eq!(keychain_get_password(&id), None);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_secret_service_tests {
+    use super::*;
+
+    /// Secret Service が動いている環境でだけ実行する（KIRISQL_TEST_KEYRING=1）。
+    /// 例: dbus-run-session -- sh -c 'echo pw | gnome-keyring-daemon --unlock --components=secrets; KIRISQL_TEST_KEYRING=1 cargo test --lib'
+    fn enabled() -> bool {
+        std::env::var("KIRISQL_TEST_KEYRING").ok().as_deref() == Some("1")
+    }
+
+    #[test]
+    fn password_roundtrip_and_plaintext_migration() {
+        if !enabled() {
+            eprintln!("KIRISQL_TEST_KEYRING 未設定のためスキップ");
+            return;
+        }
+        let id = format!("kirisql-ci-test-{}", uuid::Uuid::new_v4());
+        let pwd = "p@ss;word'\"日本語";
+        assert!(keychain_set_password(&id, pwd), "保存に失敗");
+        assert_eq!(keychain_get_password(&id).as_deref(), Some(pwd));
+        keychain_delete_password(&id);
+        assert_eq!(keychain_get_password(&id), None);
+
+        // 旧バージョンが平文で書いた profiles.json を読み込むとキーリングへ移され、ファイルから消える
+        let tmp = std::env::temp_dir().join(format!("kirisql-cfg-{}", uuid::Uuid::new_v4()));
+        std::env::set_var("XDG_CONFIG_HOME", &tmp);
+        let path = config_dir().join("profiles.json");
+        let legacy = serde_json::json!([{
+            "id": id, "name": "dev", "engine": "mysql", "host": "127.0.0.1", "port": 3306,
+            "username": "root", "password": pwd, "savePassword": true
+        }]);
+        fs::write(&path, legacy.to_string()).unwrap();
+
+        let loaded = load_profiles();
+        assert_eq!(loaded[0].password, pwd, "読み込み結果にはパスワードが入る");
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("日本語"), "ファイルに平文が残っている: {on_disk}");
+        assert_eq!(keychain_get_password(&id).as_deref(), Some(pwd));
+
+        // 2回目の読み込みはキーリングから復元される
+        assert_eq!(load_profiles()[0].password, pwd);
+
+        // 「パスワードを保存しない」に変えるとキーリングからも消える
+        let mut changed = loaded.clone();
+        changed[0].save_password = false;
+        save_profiles(&changed).unwrap();
+        assert_eq!(keychain_get_password(&id), None);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
