@@ -8,10 +8,10 @@ macOS / Windows 対応のデスクトップ SQL クライアント（Tauri v2 + 
 
 | OS | ダウンロード |
 | --- | --- |
-| macOS（Apple Silicon / Intel 両対応） | [**KiriSQL_universal.dmg**](https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_universal.dmg) |
-| Windows（64bit） | [**KiriSQL_x64-setup.exe**](https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_x64-setup.exe) |
+| macOS（Apple Silicon / Intel 両対応） | [**KiriSQL_universal.dmg**](https://github.com/kyumoso/KiriSQL-releases/releases/latest/download/KiriSQL_universal.dmg) |
+| Windows（64bit） | [**KiriSQL_x64-setup.exe**](https://github.com/kyumoso/KiriSQL-releases/releases/latest/download/KiriSQL_x64-setup.exe) |
 
-過去のバージョンや更新内容は [Releases](https://github.com/kyumoso/KiriSQL/releases) をご覧ください。
+過去のバージョンや更新内容は [Releases](https://github.com/kyumoso/KiriSQL-releases/releases) をご覧ください。
 
 > **macOS で初回起動時に警告が出る場合（未公証ビルド）**
 > アプリを右クリックして「開く」を選ぶか、ターミナルで以下を実行してください。

@@ -63,6 +63,7 @@ import { generateInteractiveErHtml, generateSchemaHtml, generateSchemaMarkdown }
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
+import { describeUpdateError } from "./updateError";
 import {
   assessSqlSafety,
   extractBindParameters,
@@ -1038,8 +1039,9 @@ export const App: React.FC = () => {
       });
       await relaunch();
     } catch (e) {
+      console.warn("[updater] update check failed:", e);
       if (!silent) {
-        setStatusMessage(`アップデート確認エラー: ${String(e)}`);
+        setStatusMessage(describeUpdateError(e));
       }
     }
   }, []);

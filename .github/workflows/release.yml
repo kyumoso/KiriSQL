@@ -92,8 +92,9 @@ jobs:
           args: ${{ matrix.args }}
 
       # README の「最新版ダウンロード」リンク用に、バージョン番号なしのファイル名でも添付する
-      #   https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_universal.dmg
-      #   https://github.com/kyumoso/KiriSQL/releases/latest/download/KiriSQL_x64-setup.exe
+      # （mirror-public ジョブで公開リポジトリにもコピーされる）
+      #   https://github.com/kyumoso/KiriSQL-releases/releases/latest/download/KiriSQL_universal.dmg
+      #   https://github.com/kyumoso/KiriSQL-releases/releases/latest/download/KiriSQL_x64-setup.exe
       - name: Upload version-less installer aliases
         shell: bash
         env:
@@ -110,3 +111,13 @@ jobs:
             cp "$src" alias/KiriSQL_x64-setup.exe
           fi
           gh release upload "v${VERSION}" alias/* --clobber --repo "${{ github.repository }}"
+
+  # 本体リポジトリは private なので、リリースを公開用リポジトリへコピーする。
+  # アプリ内アップデートの latest.json と README のダウンロードリンクはそちらを参照する。
+  mirror-public:
+    needs: [check-version, publish-tauri]
+    uses: ./.github/workflows/mirror-release.yml
+    with:
+      tag: v${{ needs.check-version.outputs.version }}
+    secrets:
+      RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
