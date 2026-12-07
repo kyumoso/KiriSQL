@@ -1,6 +1,6 @@
 use crate::models::{
     BatchExecutionResponse, BatchStatementItem, ColumnMeta, ConnectionProfile, DbEngine,
-    DmlProgressEvent, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
+    DmlProgressEvent, EnvTag, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
     FileBatchProgressEvent, ForeignKeyMeta, HistoryEntry, IndexMeta, QueryResult, SchemaSnapshot,
     SqlErrorLocation, SqlProgressEvent, TableMeta, TriggerMeta,
 };
@@ -50,9 +50,26 @@ pub struct ActiveSession {
     pub tab_mysql_conns: HashMap<String, Arc<AsyncMutex<PinnedMysqlConn>>>,
     pub tab_pg_conns: HashMap<String, Arc<AsyncMutex<PinnedPgConn>>>,
     pub _tunnel: Option<SshTunnelGuard>,
+    /// TLS ハンドシェイク失敗により暗号化なしで接続している場合 true
+    pub tls_disabled: bool,
 }
 
 pub const MAX_QUERY_RESULT_ROWS: usize = 10_000;
+
+/// TLS ハンドシェイク失敗時に「暗号化なし接続」へ自動で切り替えてよいかを判定する。
+/// - SSH トンネル経由なら経路が暗号化済みなので許可
+/// - 本番 (prod) 環境タグの接続では、ダウングレード攻撃や設定ミスに気づけないため拒否
+fn ensure_tls_fallback_allowed(profile: &ConnectionProfile, engine_label: &str, err: &str) -> Result<(), String> {
+    if profile.use_ssh_tunnel {
+        return Ok(());
+    }
+    if profile.environment == EnvTag::Prod {
+        return Err(format!(
+            "{engine_label}接続エラー: TLS ハンドシェイクに失敗しました。本番環境 (prod) の接続では暗号化なしの接続へ自動で切り替えません。SSH トンネルを使うか、サーバー側の TLS 設定を確認してください。\n詳細: {err}"
+        ));
+    }
+    Ok(())
+}
 
 pub struct SqlCancelSignal {
     pub cancelled: AtomicBool,
@@ -957,6 +974,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let mut tls_plain = false;
             let mut conn = match tokio::time::timeout(
                 Duration::from_secs(12),
                 MySqlConnection::connect_with(&opts),
@@ -973,6 +991,8 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
                         || err_low.contains("certificate")
                         || err_low.contains("protocol");
                     if is_tls_err {
+                        ensure_tls_fallback_allowed(&profile, "MySQL", &e.to_string())?;
+                        tls_plain = true;
                         let plain_opts = opts.ssl_mode(MySqlSslMode::Disabled);
                         tokio::time::timeout(
                             Duration::from_secs(12),
@@ -996,7 +1016,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
                 .unwrap_or_else(|| "MySQL".to_string());
             let _ = conn.close().await;
             let ms = start.elapsed().as_secs_f64() * 1000.0;
-            Ok(format!("接続成功 ({ver} / {ms:.0} ms)"))
+            Ok(format!("接続成功 ({ver} / {ms:.0} ms){}", if tls_plain { " ※TLS に失敗したため暗号化なしで接続しました" } else { "" }))
         }
         DbEngine::Postgresql => {
             let orig_host = profile.host.trim();
@@ -1028,6 +1048,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let mut tls_plain = false;
             let mut conn = match tokio::time::timeout(
                 Duration::from_secs(12),
                 PgConnection::connect_with(&opts),
@@ -1043,6 +1064,8 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
                         || err_low.contains("alert")
                         || err_low.contains("certificate");
                     if is_tls_err {
+                        ensure_tls_fallback_allowed(&profile, "PostgreSQL", &e.to_string())?;
+                        tls_plain = true;
                         let plain_opts = opts.ssl_mode(PgSslMode::Disable);
                         tokio::time::timeout(
                             Duration::from_secs(12),
@@ -1066,7 +1089,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
                 .unwrap_or_else(|| "PostgreSQL".to_string());
             let _ = conn.close().await;
             let ms = start.elapsed().as_secs_f64() * 1000.0;
-            Ok(format!("接続成功 (PostgreSQL {ver} / {ms:.0} ms)"))
+            Ok(format!("接続成功 (PostgreSQL {ver} / {ms:.0} ms){}", if tls_plain { " ※TLS に失敗したため暗号化なしで接続しました" } else { "" }))
         }
     }
 }
@@ -1107,6 +1130,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 _tunnel: None,
+                tls_disabled: false,
             }));
             state.sessions.lock().await.insert(profile.id.clone(), session);
             return Ok(SchemaSnapshot {
@@ -1117,6 +1141,7 @@ pub async fn connect_profile(
                 indexes,
                 triggers,
                 is_read_only: profile.is_read_only,
+                tls_disabled: false,
             });
         }
         DbEngine::Mysql => {
@@ -1149,6 +1174,7 @@ pub async fn connect_profile(
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let mut tls_plain = false;
             let (pool, resolved_opts) = match MySqlPoolOptions::new()
                 .max_connections(1)
                 .acquire_timeout(Duration::from_secs(12))
@@ -1165,6 +1191,8 @@ pub async fn connect_profile(
                         || err_low.contains("certificate")
                         || err_low.contains("protocol");
                     if is_tls_err {
+                        ensure_tls_fallback_allowed(&profile, "MySQL", &e.to_string())?;
+                        tls_plain = true;
                         let plain_opts = opts.ssl_mode(MySqlSslMode::Disabled);
                         let p = MySqlPoolOptions::new()
                             .max_connections(1)
@@ -1195,6 +1223,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 _tunnel: tunnel,
+                tls_disabled: tls_plain,
             }));
             state.sessions.lock().await.insert(profile.id.clone(), session);
             Ok(SchemaSnapshot {
@@ -1205,6 +1234,7 @@ pub async fn connect_profile(
                 indexes,
                 triggers,
                 is_read_only: profile.is_read_only,
+                tls_disabled: tls_plain,
             })
         }
         DbEngine::Postgresql => {
@@ -1237,6 +1267,7 @@ pub async fn connect_profile(
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let mut tls_plain = false;
             let (pool, resolved_opts) = match PgPoolOptions::new()
                 .max_connections(1)
                 .acquire_timeout(Duration::from_secs(12))
@@ -1252,6 +1283,8 @@ pub async fn connect_profile(
                         || err_low.contains("alert")
                         || err_low.contains("certificate");
                     if is_tls_err {
+                        ensure_tls_fallback_allowed(&profile, "PostgreSQL", &e.to_string())?;
+                        tls_plain = true;
                         let plain_opts = opts.ssl_mode(PgSslMode::Disable);
                         let p = PgPoolOptions::new()
                             .max_connections(1)
@@ -1285,6 +1318,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 _tunnel: tunnel,
+                tls_disabled: tls_plain,
             }));
             state.sessions.lock().await.insert(profile.id.clone(), session);
             Ok(SchemaSnapshot {
@@ -1295,6 +1329,7 @@ pub async fn connect_profile(
                 indexes,
                 triggers,
                 is_read_only: profile.is_read_only,
+                tls_disabled: tls_plain,
             })
         }
     }
@@ -1406,6 +1441,7 @@ pub async fn refresh_schema(state: &AppState, profile_id: &str) -> Result<Schema
         indexes,
         triggers,
         is_read_only: sess.profile.is_read_only,
+        tls_disabled: sess.tls_disabled,
     })
 }
 

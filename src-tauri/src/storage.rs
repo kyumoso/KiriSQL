@@ -19,13 +19,13 @@ pub fn load_profiles() -> Vec<ConnectionProfile> {
     if let Ok(text) = fs::read_to_string(&path) {
         if let Ok(mut list) = serde_json::from_str::<Vec<ConnectionProfile>>(&text) {
             if !list.is_empty() {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 {
                     let mut needs_rewrite = false;
                     for p in &mut list {
                         if p.save_password {
                             if !p.password.is_empty() {
-                                // Auto-migrate legacy plaintext password into macOS Keychain
+                                // Auto-migrate legacy plaintext password into macOS Keychain / Windows Credential Manager
                                 if keychain_set_password(&p.id, &p.password) {
                                     needs_rewrite = true;
                                 }
@@ -306,7 +306,7 @@ fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
     Ok(result)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const KEYCHAIN_SERVICE: &str = "jp.kirisql.tauri.credentials";
 
 #[cfg(target_os = "macos")]
@@ -398,9 +398,33 @@ fn keychain_delete_password(profile_id: &str) {
         .status();
 }
 
+// ---- Windows: 資格情報マネージャー (Credential Manager) に保存 ----
+
+#[cfg(windows)]
+fn keychain_set_password(profile_id: &str, password: &str) -> bool {
+    keyring::Entry::new(KEYCHAIN_SERVICE, profile_id)
+        .and_then(|e| e.set_password(password))
+        .is_ok()
+}
+
+#[cfg(windows)]
+fn keychain_get_password(profile_id: &str) -> Option<String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, profile_id)
+        .ok()?
+        .get_password()
+        .ok()
+}
+
+#[cfg(windows)]
+fn keychain_delete_password(profile_id: &str) {
+    if let Ok(e) = keyring::Entry::new(KEYCHAIN_SERVICE, profile_id) {
+        let _ = e.delete_credential();
+    }
+}
+
 pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
     let path = config_dir().join("profiles.json");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         if let Ok(prev_text) = fs::read_to_string(&path) {
             if let Ok(prev_list) = serde_json::from_str::<Vec<ConnectionProfile>>(&prev_text) {
@@ -417,7 +441,7 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
         .iter()
         .cloned()
         .map(|mut p| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             {
                 if p.save_password && !p.password.is_empty() {
                     if keychain_set_password(&p.id, &p.password) {
@@ -428,7 +452,7 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
                     p.password.clear();
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", windows)))]
             {
                 if !p.save_password {
                     p.password.clear();
