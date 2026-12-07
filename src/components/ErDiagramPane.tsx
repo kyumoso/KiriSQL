@@ -57,6 +57,11 @@ function cssEsc(s: string): string {
   return s.replace(/["\\]/g, "\\$&");
 }
 
+/** 座標を 0.5px 単位に丸める（ズーム中の測定誤差で線が毎回変わらないように） */
+function snap(v: number): number {
+  return Math.round(v * 2) / 2;
+}
+
 function escXml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -108,6 +113,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
   const didInitialFitRef = useRef<boolean>(false);
   const boxesRef = useRef<Record<string, CardBox>>({});
   const dgSizeRef = useRef<{ w: number; h: number }>({ w: 1200, h: 800 });
+  const geomSigRef = useRef<string>("");
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -336,10 +342,10 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       if (!el) continue;
       const r = el.getBoundingClientRect();
       B[id] = {
-        l: (r.left - R.left) / z,
-        r: (r.right - R.left) / z,
-        t: (r.top - R.top) / z,
-        b: (r.bottom - R.top) / z,
+        l: snap((r.left - R.left) / z),
+        r: snap((r.right - R.left) / z),
+        t: snap((r.top - R.top) / z),
+        b: snap((r.bottom - R.top) / z),
         c: colIdx,
       };
     }
@@ -352,7 +358,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       const li = el.querySelector(`li[data-c="${cssEsc(colName)}"]`);
       if (!li) return null;
       const r = li.getBoundingClientRect();
-      return (r.top - R.top + r.height / 2) / z;
+      return snap((r.top - R.top + r.height / 2) / z);
     };
 
     interface Endpoint {
@@ -445,7 +451,19 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
       return { idx: rel.idx, k: rel.k, d, mkPath, circle, tip };
     });
 
-    setLayoutGeom({ wires, boxes: B, dgW, dgH });
+    // ウィンドウのリサイズなどで呼ばれても形が変わっていなければ SVG を作り直さない。
+    // （全スキーマ表示では線が数千本になり、毎回描き直すと macOS の WebKit で GPU プロセスが固まり画面が真っ暗になる）
+    const sig =
+      `${dgW}x${dgH}|` +
+      Object.entries(B)
+        .map(([id, b]) => `${id}:${b.l},${b.t},${b.r},${b.b}`)
+        .join(";") +
+      "|" +
+      wires.map((w) => `${w.k}${w.d}${w.mkPath}`).join("|");
+    if (sig !== geomSigRef.current) {
+      geomSigRef.current = sig;
+      setLayoutGeom({ wires, boxes: B, dgW, dgH });
+    }
 
     if (!didInitialFitRef.current && viewportRef.current && viewportRef.current.clientWidth > 0) {
       didInitialFitRef.current = true;
@@ -464,19 +482,31 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
     const wrap = viewportRef.current;
     if (!dg || !wrap) return;
     let rafId = 0;
-    const ro = new ResizeObserver(() => {
+    // 図そのもののサイズが変わったときだけ線を引き直す
+    const dgRo = new ResizeObserver(() => {
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         measureAndBuildWires();
       });
     });
-    ro.observe(dg);
-    ro.observe(wrap);
+    // 表示枠（ウィンドウ）のサイズ変更では図の形は変わらないので、ミニマップの枠だけ更新する
+    let vpRafId = 0;
+    const wrapRo = new ResizeObserver(() => {
+      cancelAnimationFrame(vpRafId);
+      vpRafId = requestAnimationFrame(() => {
+        if (!didInitialFitRef.current) measureAndBuildWires();
+        else updateMinimapVp();
+      });
+    });
+    dgRo.observe(dg);
+    wrapRo.observe(wrap);
     return () => {
       cancelAnimationFrame(rafId);
-      ro.disconnect();
+      cancelAnimationFrame(vpRafId);
+      dgRo.disconnect();
+      wrapRo.disconnect();
     };
-  }, [measureAndBuildWires]);
+  }, [measureAndBuildWires, updateMinimapVp]);
 
   // Wheel pan & Ctrl/Cmd+wheel zoom (non-passive)
   useEffect(() => {
