@@ -192,6 +192,49 @@ export function inferErRelations(
   return out;
 }
 
+/**
+ * 各列の中のテーブルの並び順を、つながっている相手の位置の平均（重心）に近づけて並べ替える。
+ * 線の交差と縦方向の長さが減る（Sugiyama 法の重心法を数回くり返す簡易版）。
+ */
+function orderColumnsByNeighbors(groups: [string, string[]][], neighbors: Map<string, Set<string>>) {
+  if (groups.length < 2 || neighbors.size === 0) return;
+  const pos = new Map<string, number>();
+  const col = new Map<string, number>();
+  const refresh = () => {
+    groups.forEach(([, ids], c) =>
+      ids.forEach((id, i) => {
+        pos.set(id, ids.length > 1 ? i / (ids.length - 1) : 0.5);
+        col.set(id, c);
+      })
+    );
+  };
+  refresh();
+  const sweep = (c: number) => {
+    const ids = groups[c][1];
+    const key = new Map<string, number>();
+    for (const id of ids) {
+      let sum = 0;
+      let wsum = 0;
+      for (const nb of neighbors.get(id) ?? []) {
+        const nc = col.get(nb);
+        if (nc === undefined || nc === c) continue;
+        // 近い列の相手ほど重く見る
+        const w = 1 / Math.abs(nc - c);
+        sum += (pos.get(nb) ?? 0.5) * w;
+        wsum += w;
+      }
+      key.set(id, wsum > 0 ? sum / wsum : pos.get(id) ?? 0.5);
+    }
+    const order = new Map(ids.map((id, i) => [id, i]));
+    ids.sort((a, b) => key.get(a)! - key.get(b)! || order.get(a)! - order.get(b)!);
+    refresh();
+  };
+  for (let it = 0; it < 6; it++) {
+    for (let c = 1; c < groups.length; c++) sweep(c);
+    for (let c = groups.length - 2; c >= 0; c--) sweep(c);
+  }
+}
+
 export function buildErColumnGroups(
   tables: TableMeta[],
   tableIdOf: (t: TableMeta) => string
@@ -206,16 +249,30 @@ export function buildErColumnGroups(
     idByName.set(`${t.schema}.${t.name}`.toLowerCase(), id);
     degree.set(id, 0);
   }
+  // 子 → 親 の参照（自己参照は除く）
+  const parentsOf = new Map<string, Set<string>>();
+  const neighbors = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (!neighbors.has(a)) neighbors.set(a, new Set());
+    neighbors.get(a)!.add(b);
+  };
   for (const t of realTables) {
     const srcId = tableIdOf(t);
     for (const fk of t.foreignKeys) {
       degree.set(srcId, (degree.get(srcId) ?? 0) + 1);
       const tgtId = idByName.get(fk.targetTable.toLowerCase());
       if (tgtId) degree.set(tgtId, (degree.get(tgtId) ?? 0) + 1);
+      if (tgtId && tgtId !== srcId) {
+        if (!parentsOf.has(srcId)) parentsOf.set(srcId, new Set());
+        parentsOf.get(srcId)!.add(tgtId);
+        link(srcId, tgtId);
+        link(tgtId, srcId);
+      }
     }
   }
   const schemas = Array.from(new Set(realTables.map((t) => t.schema || "main")));
   const groups: [string, string[]][] = [];
+  let layered = false;
   if (schemas.length > 1) {
     for (const sc of schemas) {
       const ids = realTables.filter((t) => (t.schema || "main") === sc).map(tableIdOf);
@@ -253,11 +310,63 @@ export function buildErColumnGroups(
       pushChunked("トランザクション", trans, maxPerCol);
       pushChunked("紐づけ・中間", links, maxPerCol);
       pushChunked("その他テーブル", others, maxPerCol);
+    } else if (neighbors.size > 0) {
+      // 名前で分類できないときは、参照の深さで列を分ける（参照される親を左、参照する子を右へ）。
+      // 線の多くが隣の列どうしをつなぐ形になり、どこにつながるかを追いやすくなる。
+      const rank = new Map<string, number>();
+      const visiting = new Set<string>();
+      const rankOf = (id: string): number => {
+        const known = rank.get(id);
+        if (known !== undefined) return known;
+        if (visiting.has(id)) return 0; // 循環参照
+        visiting.add(id);
+        let r = 0;
+        for (const p of parentsOf.get(id) ?? []) r = Math.max(r, rankOf(p) + 1);
+        visiting.delete(id);
+        rank.set(id, r);
+        return r;
+      };
+      for (const t of realTables) {
+        const id = tableIdOf(t);
+        if (neighbors.has(id)) rankOf(id);
+      }
+      // 親は子のすぐ左の列まで寄せる（参照されるだけのテーブルが左端に取り残されて線が長くなるのを防ぐ）
+      const childrenOf = new Map<string, string[]>();
+      for (const [ch, ps] of parentsOf) {
+        for (const p of ps) {
+          if (!childrenOf.has(p)) childrenOf.set(p, []);
+          childrenOf.get(p)!.push(ch);
+        }
+      }
+      const byRankDesc = [...rank.keys()].sort((a, b) => rank.get(b)! - rank.get(a)!);
+      for (const id of byRankDesc) {
+        const kids = childrenOf.get(id);
+        if (!kids || kids.length === 0) continue;
+        const limit = Math.min(...kids.map((k) => rank.get(k)!)) - 1;
+        if (limit > rank.get(id)!) rank.set(id, limit);
+      }
+      const layers: string[][] = [];
+      const isolated: string[] = [];
+      for (const t of realTables) {
+        const id = tableIdOf(t);
+        if (!neighbors.has(id)) {
+          isolated.push(id);
+          continue;
+        }
+        const r = rankOf(id);
+        (layers[r] ??= []).push(id);
+      }
+      const filled = layers.filter((l) => l && l.length > 0);
+      filled.forEach((ids, i) => {
+        pushChunked(i === 0 ? "参照される側" : `参照する側 (${i})`, ids, maxPerCol);
+      });
+      pushChunked("関連なし", isolated, maxPerCol);
+      layered = true;
     } else {
       pushChunked("テーブル", realTables.map(tableIdOf), maxPerCol);
     }
   }
-  if (groups.length >= 3) {
+  if (groups.length >= 3 && !layered) {
     let bestIdx = 0;
     let bestScore = -1;
     groups.forEach(([, ids], idx) => {
@@ -273,10 +382,11 @@ export function buildErColumnGroups(
       groups.splice(mid, 0, hubGroup);
     }
   }
+  orderColumnsByNeighbors(groups, neighbors);
   return {
     cols: groups,
     vcol: views.length > 0 ? ["ビュー", views.map(tableIdOf)] : null,
-    hub: Math.floor(groups.length / 2),
+    hub: layered ? 0 : Math.floor(groups.length / 2),
   };
 }
 
