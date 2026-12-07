@@ -2450,7 +2450,7 @@ body,
   top: 14px;
   bottom: 14px;
   z-index: 20;
-  width: min(420px, calc(100% - 28px));
+  width: min(480px, calc(100% - 28px));
   overflow: auto;
   background: var(--er-card);
   border: 1px solid var(--er-line);
@@ -2520,7 +2520,21 @@ body,
 .er-sheet table {
   border-collapse: collapse;
   width: 100%;
+  /* 固定レイアウト: 長い列名に最小幅を奪われて 1 文字ずつ縦に崩れるのを防ぐ */
+  table-layout: fixed;
   font-size: 12px;
+}
+
+.er-sheet col.er-col-name {
+  width: 36%;
+}
+
+.er-sheet col.er-col-type {
+  width: 25%;
+}
+
+.er-sheet col.er-col-null {
+  width: 42px;
 }
 
 .er-sheet th {
@@ -2537,14 +2551,13 @@ body,
   padding: 4px 6px 4px 0;
   vertical-align: top;
   color: var(--er-ink);
-}
-
-.er-sheet td.er-mono {
   overflow-wrap: anywhere;
 }
 
 .er-sheet td.er-c {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .er-idx-list {
