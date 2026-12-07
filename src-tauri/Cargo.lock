@@ -2366,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "kirisql"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
