@@ -19,6 +19,25 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import {
+  DEFAULT_EXTRACTOR,
+  EXTRACTORS,
+  extractText,
+  extractorLabel,
+  isExtractorId,
+  type ExtractorId,
+} from "../resultExtractors";
+
+const COPY_FORMAT_STORAGE_KEY = "kirisql.resultCopyFormat";
+
+function loadCopyFormat(): ExtractorId {
+  try {
+    const v = localStorage.getItem(COPY_FORMAT_STORAGE_KEY);
+    return isExtractorId(v) ? v : DEFAULT_EXTRACTOR;
+  } catch {
+    return DEFAULT_EXTRACTOR;
+  }
+}
 import type {
   BatchStatementItem,
   DbEngine,
@@ -101,6 +120,11 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [tabMenuOpen, setTabMenuOpen] = useState<boolean>(false);
+  const [copyFormat, setCopyFormatState] = useState<ExtractorId>(loadCopyFormat);
+  const [copyMenuOpen, setCopyMenuOpen] = useState<boolean>(false);
+  // 結果ペインは overflow で切られるので、メニューは画面座標 (position: fixed) で出す
+  const [copyMenuPos, setCopyMenuPos] = useState<React.CSSProperties>({});
+  const copyAnchorRef = useRef<HTMLDivElement | null>(null);
   const [elapsedLive, setElapsedLive] = useState<number>(0);
 
   // Column sorting & drag-resize widths
@@ -207,9 +231,13 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         setSearchOpen((v) => !v);
       } else if (e.key === "Escape") {
         setCellCtxMenu(null);
+        setCopyMenuOpen(false);
       }
     };
-    const onClick = () => setCellCtxMenu(null);
+    const onClick = () => {
+      setCellCtxMenu(null);
+      setCopyMenuOpen(false);
+    };
     const onUp = () => {
       draggingSelRef.current = false;
       draggingRowsRef.current = false;
@@ -583,6 +611,78 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     ];
     await navigator.clipboard.writeText(lines.join("\n")).catch(() => {});
     onToast(`Markdown テーブル形式でコピーしました (${rows.length}行 × ${cols.length}列)`);
+  };
+
+  const setCopyFormat = (id: ExtractorId) => {
+    setCopyFormatState(id);
+    try {
+      localStorage.setItem(COPY_FORMAT_STORAGE_KEY, id);
+    } catch {
+      // 保存できなくても今回の選択は有効
+    }
+  };
+
+  /** ⌘C / コピーボタンと同じ範囲 (範囲選択があればその範囲、なければ結果全体) */
+  const getCopyScopeMatrix = () => {
+    if (!currentSheet) return { cols: [] as string[], rows: [] as (string | null)[][] };
+    const allCols = currentSheet.result.columns;
+    const useRange =
+      normSel &&
+      (selMode === "all" ||
+        selMode === "rows" ||
+        selMode === "columns" ||
+        normSel.rMax > normSel.rMin ||
+        normSel.cMax > normSel.cMin);
+    const colIndices = useRange
+      ? Array.from({ length: normSel.cMax - normSel.cMin + 1 }, (_, i) => normSel.cMin + i)
+      : allCols.map((_, i) => i);
+    const visRows = useRange
+      ? visibleBackingRows.slice(normSel.rMin, normSel.rMax + 1)
+      : visibleBackingRows;
+    return {
+      cols: colIndices.map((ci) => allCols[ci]),
+      rows: visRows.map((bRow) => colIndices.map((ci) => getCellValue(bRow, ci))),
+    };
+  };
+
+  const resolveCopyTarget = (): { tableName: string | null; keyColumns: string[] } => {
+    if (!currentSheet) return { tableName: null, keyColumns: [] };
+    const tableName = inferTargetTable(currentSheet.sql);
+    const meta = tableName
+      ? tables.find(
+          (t) =>
+            t.name.toLowerCase() === tableName.toLowerCase() ||
+            `${t.schema}.${t.name}`.toLowerCase() === tableName.toLowerCase()
+        )
+      : undefined;
+    const keyColumns = meta
+      ? meta.columns.filter((c) => c.isPrimaryKey).map((c) => c.name)
+      : primaryKeyColumns;
+    return { tableName, keyColumns };
+  };
+
+  const handleCopyAs = async (format: ExtractorId) => {
+    if (!currentSheet) return;
+    if (format === "excel") {
+      await handleCopyExcel();
+      return;
+    }
+    const { cols, rows } = getCopyScopeMatrix();
+    if (cols.length === 0) return;
+    const { tableName, keyColumns } = resolveCopyTarget();
+    const text = extractText(format, {
+      columns: cols,
+      rows,
+      engine,
+      tableName,
+      keyColumns,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`${extractorLabel(format)} 形式でコピーしました (${rows.length}行 × ${cols.length}列)`);
+    } catch (e) {
+      onToast(`クリップボードへのコピーに失敗しました: ${String(e)}`);
+    }
   };
 
   const startColResize = (ci: number, e: React.MouseEvent) => {
@@ -961,13 +1061,71 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                 <Search size={13} />
               </button>
             )}
-            <button
-              className="icon-mini-btn"
-              title="Excel書式付きコピー (罫線・ヘッダ色・折り返しなし)"
-              onClick={handleCopyExcel}
-            >
-              <Copy size={13} className="ico-slate" />
-            </button>
+            <div className="dropdown-anchor copy-split" ref={copyAnchorRef}>
+              <button
+                className="icon-mini-btn copy-split-main"
+                title={`結果をコピー — 形式: ${extractorLabel(copyFormat)} (⌘C)`}
+                onClick={() => handleCopyAs(copyFormat)}
+              >
+                <Copy size={13} className="ico-slate" />
+              </button>
+              <button
+                className={`icon-mini-btn copy-split-toggle ${copyMenuOpen ? "active" : ""}`}
+                title="コピー形式を選ぶ (データ抽出)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // 結果ペインが画面下部にあるので、下に入りきらなければ上向きに開く
+                  const rect = copyAnchorRef.current?.getBoundingClientRect();
+                  if (rect) {
+                    const below = window.innerHeight - rect.bottom - 12;
+                    const above = rect.top - 12;
+                    const up = below < 360 && above > below;
+                    const right = Math.max(8, window.innerWidth - rect.right);
+                    setCopyMenuPos(
+                      up
+                        ? { position: "fixed", right, bottom: window.innerHeight - rect.top + 4, top: "auto", maxHeight: Math.min(520, above) }
+                        : { position: "fixed", right, top: rect.bottom + 4, maxHeight: Math.min(520, below) }
+                    );
+                  }
+                  setCopyMenuOpen((v) => !v);
+                }}
+              >
+                <ChevronDown size={11} />
+              </button>
+              {copyMenuOpen && (
+                <div
+                  className="popup-menu copy-format-menu"
+                  style={copyMenuPos}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="popup-title">データ抽出 (コピー形式)</div>
+                  {EXTRACTORS.map((ex, i) => (
+                    <React.Fragment key={ex.id}>
+                      {(i === 0 || EXTRACTORS[i - 1].group !== ex.group) && (
+                        <div className="popup-group-label">{ex.group}</div>
+                      )}
+                      <button
+                        className={`popup-item ${copyFormat === ex.id ? "selected" : ""}`}
+                        onClick={() => {
+                          setCopyFormat(ex.id);
+                          setCopyMenuOpen(false);
+                          handleCopyAs(ex.id);
+                        }}
+                      >
+                        <span>
+                          <span className="popup-check">{copyFormat === ex.id ? "✓" : ""}</span>
+                          {ex.label}
+                        </span>
+                      </button>
+                    </React.Fragment>
+                  ))}
+                  <div className="popup-sep" />
+                  <div className="popup-foot-note">
+                    選んだ形式は ⌘C にも使われます。範囲選択中はその範囲、それ以外は結果全体をコピーします。
+                  </div>
+                </div>
+              )}
+            </div>
             <button
               className="icon-mini-btn"
               title="Excel出力 — 現在の結果タブを .xlsx 保存"
@@ -1129,7 +1287,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                 handleSelectAll();
               } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
                 e.preventDefault();
-                handleCopyExcel();
+                handleCopyAs(copyFormat);
               } else if ((e.key === "Enter" || e.key === "F2") && normSel) {
                 e.preventDefault();
                 handleStartEditActiveCell();
@@ -1549,12 +1707,22 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
           </button>
           <button
             onClick={() => {
-              handleCopyExcel();
+              handleCopyAs(copyFormat);
               setCellCtxMenu(null);
             }}
           >
-            Excel書式付きでコピー (⌘C)
+            コピー — {extractorLabel(copyFormat)} (⌘C)
           </button>
+          {copyFormat !== "excel" && (
+            <button
+              onClick={() => {
+                handleCopyExcel();
+                setCellCtxMenu(null);
+              }}
+            >
+              Excel書式付きでコピー
+            </button>
+          )}
           <button
             onClick={() => {
               handleCopyValuesOnly();
