@@ -1,63 +1,89 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check } from "@tauri-apps/plugin-updater";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { useSetStatus } from "../context/StatusContext";
 import { describeUpdateError } from "../updateError";
 
+/** アップデート確認ダイアログの表示内容 */
+export type UpdateDialogState =
+  | { kind: "checking" }
+  | { kind: "latest"; currentVersion: string | null }
+  | { kind: "available"; version: string; currentVersion: string | null }
+  | { kind: "downloading"; version: string; percent: number | null }
+  | { kind: "error"; message: string };
+
+async function safeGetVersion(): Promise<string | null> {
+  try {
+    return await getVersion();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * アプリのアップデート確認。
- * 起動 3.5 秒後に黙って確認し、手動確認（メニュー）では結果をステータスバーに出す。
+ * 起動 3.5 秒後に黙って確認し、新しいバージョンがあるときだけダイアログを出す。
+ * 手動確認（メニュー）では「最新です」も含めて結果をダイアログで出す。
  */
 export function useAppUpdater() {
   const setStatus = useSetStatus();
+  const [dialog, setDialog] = useState<UpdateDialogState | null>(null);
+  const pendingUpdate = useRef<Update | null>(null);
 
-  const checkForUpdates = useCallback(
-    async (silent = false) => {
-      if (!silent) {
-        setStatus("アップデートを確認中...");
+  const checkForUpdates = useCallback(async (silent = false) => {
+    if (!silent) setDialog({ kind: "checking" });
+    try {
+      const [update, currentVersion] = await Promise.all([check(), safeGetVersion()]);
+      if (!update?.available) {
+        pendingUpdate.current = null;
+        if (!silent) setDialog({ kind: "latest", currentVersion });
+        return;
       }
-      try {
-        const update = await check();
-        if (!update?.available) {
-          if (!silent) {
-            setStatus("KiriSQL は最新バージョンです。");
+      pendingUpdate.current = update;
+      setDialog({ kind: "available", version: update.version, currentVersion });
+    } catch (e) {
+      console.warn("[updater] update check failed:", e);
+      if (!silent) setDialog({ kind: "error", message: describeUpdateError(e) });
+    }
+  }, []);
+
+  const installUpdate = useCallback(async () => {
+    const update = pendingUpdate.current;
+    if (!update) return;
+    const version = update.version;
+    let downloaded = 0;
+    let total = 0;
+    setDialog({ kind: "downloading", version, percent: null });
+    try {
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            const percent = Math.min(100, Math.round((downloaded / total) * 100));
+            setDialog({ kind: "downloading", version, percent });
           }
-          return;
+        } else if (event.event === "Finished") {
+          setDialog({ kind: "downloading", version, percent: 100 });
         }
-        const notes = update.body ? `\n\n更新内容:\n${update.body}` : "";
-        const ok = window.confirm(
-          `KiriSQL v${update.version} が利用可能です。今すぐダウンロードして再起動しますか？${notes}`
-        );
-        if (!ok) {
-          setStatus(`KiriSQL v${update.version} のアップデートが利用可能です。`);
-          return;
-        }
-        let downloaded = 0;
-        let total = 0;
-        setStatus(`KiriSQL v${update.version} をダウンロード中...`);
-        await update.downloadAndInstall((event) => {
-          if (event.event === "Started") {
-            total = event.data.contentLength ?? 0;
-          } else if (event.event === "Progress") {
-            downloaded += event.data.chunkLength;
-            if (total > 0) {
-              const pct = Math.min(100, Math.round((downloaded / total) * 100));
-              setStatus(`KiriSQL v${update.version} をダウンロード中... (${pct}%)`);
-            }
-          } else if (event.event === "Finished") {
-            setStatus(`KiriSQL v${update.version} の適用準備が完了しました。再起動します...`);
-          }
-        });
-        await relaunch();
-      } catch (e) {
-        console.warn("[updater] update check failed:", e);
-        if (!silent) {
-          setStatus(describeUpdateError(e));
-        }
-      }
-    },
-    [setStatus]
-  );
+      });
+      await relaunch();
+    } catch (e) {
+      console.warn("[updater] update install failed:", e);
+      setDialog({ kind: "error", message: describeUpdateError(e) });
+    }
+  }, []);
+
+  const closeDialog = useCallback(() => {
+    // ダウンロード中は閉じない
+    if (dialog?.kind === "downloading") return;
+    if (dialog?.kind === "available") {
+      setStatus(`新しいバージョン (v${dialog.version}) があります。`);
+    }
+    setDialog(null);
+  }, [dialog, setStatus]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -66,5 +92,5 @@ export function useAppUpdater() {
     return () => window.clearTimeout(timer);
   }, [checkForUpdates]);
 
-  return { checkForUpdates };
+  return { checkForUpdates, updateDialog: dialog, installUpdate, closeUpdateDialog: closeDialog };
 }
