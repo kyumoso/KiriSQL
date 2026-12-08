@@ -720,6 +720,7 @@ body,
 
 .split-run-wrap {
   position: relative;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: stretch;
   height: 22px;
@@ -732,8 +733,9 @@ body,
 .split-run-main {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 0 7px;
+  white-space: nowrap;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -760,6 +762,30 @@ body,
 
 .split-run-drop:hover {
   background: rgba(40, 160, 86, 0.22);
+}
+
+.split-run-main:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.exec-mode-icon {
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .exec-mode-icon {
+  --exec-icon-outline: #b8f0cb;
+}
+
+.exec-mode-menu .popup-item-label {
+  gap: 7px;
+}
+
+.popup-item:hover:not(:disabled) .exec-mode-icon {
+  --exec-icon-on: #ffffff;
+  --exec-icon-outline: #ffffff;
+  color: #ffffff;
 }
 
 /* Editor Column Ruler (A5M2 style) */
@@ -4503,4 +4529,64 @@ label.share-row:hover {
   line-height: 1.45;
   color: var(--text-secondary);
   white-space: normal;
+}
+
+/* ---- 幅が狭いときの縮退表示 (コンテナクエリ) ----
+ * バー自身の幅で判定する。container-type は重なり順の文脈を作るので、
+ * ドロップダウンが下のエディタに隠れないよう z-index を持たせる。 */
+.top-btn-label {
+  white-space: nowrap;
+}
+
+.global-top-bar,
+.a5-query-icon-bar {
+  container-type: inline-size;
+  position: relative;
+  z-index: 30;
+}
+
+/* 上部バーのメニューはエディタツールバーより手前に出す */
+.global-top-bar {
+  z-index: 40;
+}
+
+.global-top-bar > .top-bar-group,
+.a5-query-icon-bar > * {
+  flex-shrink: 0;
+}
+
+.tx-auto-rb-toggle .rb-short {
+  display: none;
+}
+
+/* 上部バー: 全ラベルが収まらない幅ではアイコンのみ（名前はツールチップ） */
+@container (max-width: 1180px) {
+  .global-top-bar .top-btn-label {
+    display: none;
+  }
+  .global-top-bar .top-btn {
+    padding: 0 7px;
+  }
+}
+
+/* エディタツールバー: 編集系(⌘Z/⌘X/⌘C/⌘V で代替可) → インデント系 → ROLLBACK表記短縮 の順に畳む */
+@container (max-width: 680px) {
+  .a5-query-icon-bar .qtb-edit {
+    display: none;
+  }
+}
+
+@container (max-width: 550px) {
+  .a5-query-icon-bar .qtb-indent {
+    display: none;
+  }
+}
+
+@container (max-width: 475px) {
+  .tx-auto-rb-toggle .rb-full {
+    display: none;
+  }
+  .tx-auto-rb-toggle .rb-short {
+    display: inline;
+  }
 }
