@@ -25,10 +25,10 @@ pub fn load_profiles() -> Vec<ConnectionProfile> {
                     for p in &mut list {
                         if p.save_password {
                             if !p.password.is_empty() {
-                                // Auto-migrate legacy plaintext password into macOS Keychain / Windows Credential Manager / Linux Secret Service
-                                if keychain_set_password(&p.id, &p.password) {
-                                    needs_rewrite = true;
-                                }
+                                // 旧形式でファイルに平文で残っているパスワードは、キーチェーン等へ移したうえで
+                                // ファイルからは必ず消す（キーチェーンが使えない環境でも平文のまま残さない。
+                                // その場合は今回のセッション中だけメモリに保持し、次回起動時は入力を求める）
+                                needs_rewrite = true;
                             } else if let Some(kc_pwd) = keychain_get_password(&p.id) {
                                 p.password = kc_pwd;
                             }
@@ -301,6 +301,8 @@ fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
             ssh_user: get_str("sshUser"),
             ssh_identity_file: get_str("sshIdentityFile"),
             allow_tls_fallback: true,
+            tls_mode: Default::default(),
+            tls_ca_file: String::new(),
         });
     }
 
@@ -464,8 +466,12 @@ fn keychain_delete_password(profile_id: &str) {
     }
 }
 
-pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
+/// 接続設定を profiles.json に保存する。パスワードは OS のキーチェーン等にだけ保存し、
+/// ファイルには書かない。戻り値はキーチェーンに保存できずパスワードを保存しなかった接続名の一覧。
+pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<Vec<String>, String> {
     let path = config_dir().join("profiles.json");
+    #[allow(unused_mut)]
+    let mut unsaved: Vec<String> = Vec::new();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
         if let Ok(prev_text) = fs::read_to_string(&path) {
@@ -486,9 +492,12 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             {
                 if p.save_password && !p.password.is_empty() {
-                    if keychain_set_password(&p.id, &p.password) {
-                        p.password.clear();
+                    // キーチェーンに保存できなくても profiles.json には平文で書かない。
+                    // その接続は次回起動時にパスワード入力を求める（今回のセッション中は画面側が保持）。
+                    if !keychain_set_password(&p.id, &p.password) {
+                        unsaved.push(p.name.clone());
                     }
+                    p.password.clear();
                 } else {
                     keychain_delete_password(&p.id);
                     p.password.clear();
@@ -510,7 +519,7 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
-    Ok(())
+    Ok(unsaved)
 }
 
 pub fn load_history() -> Vec<HistoryEntry> {
@@ -607,6 +616,38 @@ mod linux_secret_service_tests {
         changed[0].save_password = false;
         save_profiles(&changed).unwrap();
         assert_eq!(keychain_get_password(&id), None);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// キーリングが使えない環境（D-Bus のセッションなし）で実行する（KIRISQL_TEST_NO_KEYRING=1）。
+    /// 例: env -u DBUS_SESSION_BUS_ADDRESS KIRISQL_TEST_NO_KEYRING=1 cargo test --lib no_keyring
+    #[test]
+    fn no_keyring_never_writes_plaintext_password() {
+        if std::env::var("KIRISQL_TEST_NO_KEYRING").ok().as_deref() != Some("1") {
+            eprintln!("KIRISQL_TEST_NO_KEYRING 未設定のためスキップ");
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("kirisql-cfg-{}", uuid::Uuid::new_v4()));
+        std::env::set_var("XDG_CONFIG_HOME", &tmp);
+        let path = config_dir().join("profiles.json");
+        let pwd = "plain-secret-pw";
+
+        // 旧バージョンが平文で書いたファイル: 読み込み結果には入るが、ファイルからは消える
+        let legacy = serde_json::json!([{
+            "id": "nokr", "name": "開発DB", "engine": "mysql", "host": "127.0.0.1", "port": 3306,
+            "username": "root", "password": pwd, "savePassword": true
+        }]);
+        fs::write(&path, legacy.to_string()).unwrap();
+        let loaded = load_profiles();
+        assert_eq!(loaded[0].password, pwd, "今回のセッションでは使える");
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains(pwd), "ファイルに平文が残っている: {on_disk}");
+
+        // 保存時: 保存できなかった接続名を返し、ファイルには書かない
+        let unsaved = save_profiles(&loaded).unwrap();
+        assert_eq!(unsaved, vec!["開発DB".to_string()]);
+        assert!(!fs::read_to_string(&path).unwrap().contains(pwd));
 
         let _ = fs::remove_dir_all(&tmp);
     }

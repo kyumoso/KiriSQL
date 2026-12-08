@@ -22,6 +22,26 @@ impl Default for EnvTag {
     }
 }
 
+/// MySQL / PostgreSQL 接続の TLS（暗号化）の扱い
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TlsMode {
+    /// TLS で暗号化するが証明書は検証しない（自己署名の開発 DB でもつながる）。
+    /// サーバーが TLS に対応していないときは allow_tls_fallback と本番ガードに従う。
+    #[default]
+    NoVerify,
+    /// サーバー証明書が信頼できる認証局 (CA) の発行で、ホスト名が接続先と一致するか検証する。
+    /// （ホスト名を見ない「CA のみ検証」は、sqlx 0.8 と新しい rustls の組み合わせでは
+    /// ホスト名不一致を許容できず機能しないため用意していない）
+    Verify,
+}
+
+impl TlsMode {
+    pub fn verifies(self) -> bool {
+        !matches!(self, TlsMode::NoVerify)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionProfile {
@@ -62,6 +82,12 @@ pub struct ConnectionProfile {
     /// 既存の接続設定（項目なし）は従来どおり許可。本番 (prod) タグでは常に再接続しない。
     #[serde(default = "default_true")]
     pub allow_tls_fallback: bool,
+    /// 証明書の検証方法。既存の接続設定（項目なし）は「検証しない」。
+    #[serde(default)]
+    pub tls_mode: TlsMode,
+    /// 証明書の検証に使う CA 証明書ファイル (PEM)。空なら OS が信頼する認証局を使う。
+    #[serde(default)]
+    pub tls_ca_file: String,
 }
 
 fn default_true() -> bool {

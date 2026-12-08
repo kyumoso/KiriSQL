@@ -46,6 +46,12 @@ interface ConnectionsContextValue {
   toggleReadOnly: (profile: ConnectionProfile) => Promise<void>;
 }
 
+/** OS のキーチェーン等が使えずパスワードを保存しなかった接続があれば、その旨のメッセージを返す */
+function passwordNotSavedMessage(names: string[] | null | undefined): string | null {
+  if (!names || names.length === 0) return null;
+  return `【注意】OS のキーチェーン（パスワード保管庫）が使えないため、${names.join("、")} のパスワードは保存しませんでした。次回接続時に入力してください。`;
+}
+
 const ConnectionsContext = createContext<ConnectionsContextValue | null>(null);
 
 export function ConnectionsProvider({ children }: { children: ReactNode }) {
@@ -112,7 +118,13 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
             p.id === profile.id ? { ...p, password: effectiveProfile.password, savePassword: true } : p
           );
           setProfiles(nextProfiles);
-          api.saveProfiles(nextProfiles).catch((e) => setStatus(`パスワードの保存に失敗しました: ${String(e)}`));
+          api
+            .saveProfiles(nextProfiles)
+            .then((unsaved) => {
+              const msg = passwordNotSavedMessage(unsaved);
+              if (msg) setStatus(msg);
+            })
+            .catch((e) => setStatus(`パスワードの保存に失敗しました: ${String(e)}`));
         }
         setStatus(
           `${profile.name} へ接続完了 — テーブル ${snap.tables.length} 件を取得しました。` +
@@ -198,7 +210,9 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
         }
       }
       setProfiles(synced);
-      await api.saveProfiles(synced);
+      const unsaved = await api.saveProfiles(synced);
+      const msg = passwordNotSavedMessage(unsaved);
+      if (msg) setStatus(msg);
     },
     [sessions, setStatus]
   );

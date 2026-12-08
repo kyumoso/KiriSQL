@@ -46,7 +46,7 @@ fn import_legacy_profiles() -> Result<Vec<ConnectionProfile>, String> {
 }
 
 #[tauri::command]
-fn save_profiles(profiles: Vec<ConnectionProfile>) -> Result<(), String> {
+fn save_profiles(profiles: Vec<ConnectionProfile>) -> Result<Vec<String>, String> {
     storage::save_profiles(&profiles)
 }
 

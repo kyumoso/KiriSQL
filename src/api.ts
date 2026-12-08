@@ -20,8 +20,9 @@ import type {
 export const api = {
   loadProfiles: () => invoke<ConnectionProfile[]>("load_profiles"),
   importLegacyProfiles: () => invoke<ConnectionProfile[]>("import_legacy_profiles"),
+  /** 戻り値: OS のキーチェーン等に保存できず、パスワードを保存しなかった接続名の一覧 */
   saveProfiles: (profiles: ConnectionProfile[]) =>
-    invoke<void>("save_profiles", { profiles }),
+    invoke<string[]>("save_profiles", { profiles }),
   exportConnectionFile: (path: string, profiles: ConnectionProfile[]) =>
     invoke<number>("export_connection_file", { path, profiles }),
   readConnectionFile: (path: string) =>

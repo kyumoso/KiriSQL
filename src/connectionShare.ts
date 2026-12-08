@@ -42,7 +42,9 @@ export function sameSharedSettings(a: ConnectionProfile, b: ConnectionProfile): 
     a.sshPort === b.sshPort &&
     a.sshUser === b.sshUser &&
     a.sshIdentityFile === b.sshIdentityFile &&
-    (a.allowTlsFallback !== false) === (b.allowTlsFallback !== false)
+    (a.allowTlsFallback !== false) === (b.allowTlsFallback !== false) &&
+    (a.tlsMode ?? "noVerify") === (b.tlsMode ?? "noVerify") &&
+    (a.tlsCaFile ?? "") === (b.tlsCaFile ?? "")
   );
 }
 

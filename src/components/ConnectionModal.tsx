@@ -6,6 +6,7 @@ import {
   type ConnectionProfile,
   type DbEngine,
   type EnvTag,
+  type TlsMode,
 } from "../types";
 
 interface ConnectionModalProps {
@@ -51,6 +52,8 @@ const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
   sshUser: "",
   sshIdentityFile: "~/.ssh/id_ed25519",
   allowTlsFallback: true,
+  tlsMode: "noVerify",
+  tlsCaFile: "",
 });
 
 export const ConnectionModal: React.FC<ConnectionModalProps> = ({
@@ -101,8 +104,11 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
   const active = list[activeIndex] ?? list[0];
   // 本番タグ（SSH トンネルなし）はバックエンド側で常に暗号化なし再接続を拒否するので、チェックを固定する
+  const tlsMode = active?.tlsMode ?? "noVerify";
+  const tlsVerifies = tlsMode !== "noVerify";
+  // 証明書を検証する設定では、検証に失敗した接続を暗号化なしで迂回させない（バックエンドも同じ判定）
   const tlsFallbackLocked =
-    active?.environment === "prod" && !active?.useSshTunnel;
+    tlsVerifies || (active?.environment === "prod" && !active?.useSshTunnel);
 
   const updateActive = (patch: Partial<ConnectionProfile>) => {
     setList((prev) =>
@@ -175,6 +181,15 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     ]);
     if (typeof picked === "string") {
       updateActive({ sqlitePath: picked });
+    }
+  };
+
+  const handleBrowseTlsCa = async () => {
+    const picked = await api.openFileDialog([
+      { name: "CA 証明書 (PEM)", extensions: ["pem", "crt", "cer"] },
+    ]);
+    if (typeof picked === "string") {
+      updateActive({ tlsCaFile: picked });
     }
   };
 
@@ -534,6 +549,43 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       </div>
                     </div>
 
+                    <div className="form-row">
+                      <label>サーバー証明書の検証 (TLS)</label>
+                      <select
+                        value={tlsMode}
+                        onChange={(e) =>
+                          updateActive({ tlsMode: e.target.value as TlsMode })
+                        }
+                      >
+                        <option value="noVerify">検証しない（暗号化のみ。自己署名の開発 DB 向け）</option>
+                        <option value="verify">検証する（認証局とホスト名を確認）</option>
+                      </select>
+                      <div className="form-hint">
+                        {!tlsVerifies
+                          ? "通信は暗号化しますが、接続先が本物のサーバーかは確認しません。社外のネットワークを通る DB や本番 DB では「検証する」をおすすめします。"
+                          : active.useSshTunnel
+                          ? "SSH トンネル経由では接続先が 127.0.0.1 になるため証明書は検証せず、暗号化のみ行います（経路は SSH で保護されます）。暗号化なしへの切り替えはしません。"
+                          : "なりすましサーバーへの接続を防ぎます。検証に失敗したときは接続しません。ホストには証明書に書かれた名前（例: xxx.rds.amazonaws.com）を入力してください。"}
+                      </div>
+                    </div>
+                    {tlsVerifies && (
+                      <div className="form-row">
+                        <label>CA 証明書ファイル（任意）</label>
+                        <div className="inline-input-btn">
+                          <input
+                            value={active.tlsCaFile ?? ""}
+                            onChange={(e) =>
+                              updateActive({ tlsCaFile: e.target.value })
+                            }
+                            placeholder="空欄なら OS が信頼する認証局を使用（自己署名・社内 CA・AWS RDS などは指定）"
+                          />
+                          <button className="mini-pill" onClick={handleBrowseTlsCa}>
+                            参照...
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="form-checks">
                       <label>
                         <input
@@ -547,7 +599,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       </label>
                       <label
                         title={
-                          tlsFallbackLocked
+                          tlsVerifies
+                            ? "証明書を検証する設定では、暗号化なしでは接続しません"
+                            : tlsFallbackLocked
                             ? "本番 (prod) タグの接続は、SSH トンネル経由を除き暗号化なしでは接続しません"
                             : undefined
                         }
@@ -564,7 +618,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                           }
                         />
                         TLS に失敗したら暗号化なしで再接続する
-                        {tlsFallbackLocked
+                        {tlsVerifies
+                          ? "（証明書を検証する設定では無効）"
+                          : tlsFallbackLocked
                           ? "（本番タグでは無効）"
                           : "（オフにすると暗号化できないときは接続エラーにします）"}
                       </label>

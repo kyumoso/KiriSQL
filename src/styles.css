@@ -1559,6 +1559,12 @@ body,
   color: var(--text-primary);
 }
 
+.form-row .form-hint {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .inline-input-btn {
   display: flex;
   gap: 6px;

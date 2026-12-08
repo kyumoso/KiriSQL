@@ -1,6 +1,6 @@
 use crate::models::{
     BatchExecutionResponse, BatchStatementItem, ColumnMeta, ConnectionProfile, DbEngine,
-    DmlProgressEvent, EnvTag, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
+    DmlProgressEvent, EnvTag, TlsMode, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
     FileBatchProgressEvent, ForeignKeyMeta, HistoryEntry, IndexMeta, QueryResult, SchemaSnapshot,
     SqlErrorLocation, SqlProgressEvent, TableMeta, TriggerMeta,
 };
@@ -75,6 +75,14 @@ pub fn resolve_max_rows(requested: Option<u64>) -> Option<usize> {
 /// - SSH トンネル経由なら経路が暗号化済みなので許可
 /// - 本番 (prod) 環境タグの接続では、ダウングレード攻撃や設定ミスに気づけないため拒否
 fn ensure_tls_fallback_allowed(profile: &ConnectionProfile, engine_label: &str, err: &str) -> Result<(), String> {
+    // 証明書を検証する設定では、検証に失敗した（＝なりすましの可能性がある）接続を
+    // 暗号化なしで迂回させない
+    if profile.tls_mode.verifies() {
+        return Err(format!(
+            "{engine_label}接続エラー: TLS 接続またはサーバー証明書の検証に失敗しました。この接続は証明書を検証する設定のため、暗号化なし・検証なしでは接続しません。\n\
+             自己署名証明書や社内 CA・クラウドの CA（AWS RDS など）を使うサーバーなら、接続設定で「CA 証明書ファイル」を指定してください。\n詳細: {err}"
+        ));
+    }
     if !profile.allow_tls_fallback {
         return Err(format!(
             "{engine_label}接続エラー: TLS ハンドシェイクに失敗しました。この接続は「TLS に失敗したら暗号化なしで再接続する」がオフのため、暗号化なしでは接続しません。サーバー側の TLS 設定を確認するか、接続設定でこの項目をオンにしてください。\n詳細: {err}"
@@ -89,6 +97,74 @@ fn ensure_tls_fallback_allowed(profile: &ConnectionProfile, engine_label: &str, 
         ));
     }
     Ok(())
+}
+
+/// 接続エラーが TLS（ハンドシェイク・証明書・サーバーが TLS 非対応）によるものか
+fn is_tls_error(err: &str) -> bool {
+    let err_low = err.to_lowercase();
+    err_low.contains("handshake")
+        || err_low.contains("tls")
+        || err_low.contains("ssl")
+        || err_low.contains("alert")
+        || err_low.contains("certificate")
+}
+
+/// CA 証明書ファイルのパス（~/ を展開）。空なら None。存在しなければエラー。
+fn tls_ca_path(profile: &ConnectionProfile) -> Result<Option<std::path::PathBuf>, String> {
+    let raw = profile.tls_ca_file.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let path = match raw.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().map(|h| h.join(rest)).unwrap_or_else(|| raw.into()),
+        None => std::path::PathBuf::from(raw),
+    };
+    if !path.is_file() {
+        return Err(format!("CA 証明書ファイルが見つかりません: {}", path.display()));
+    }
+    Ok(Some(path))
+}
+
+/// 実際に使う TLS モード。SSH トンネル経由では接続先が 127.0.0.1 になり証明書のホスト名と
+/// 一致しないため、証明書は検証せず暗号化のみにする（DB までの経路は SSH で認証・暗号化される）。
+/// その場合も「検証する」設定なので暗号化なしへの切り替えは行わない。
+fn effective_tls_mode(profile: &ConnectionProfile) -> TlsMode {
+    match profile.tls_mode {
+        TlsMode::Verify if profile.use_ssh_tunnel => TlsMode::NoVerify,
+        m => m,
+    }
+}
+
+/// MySQL の TLS 設定。「検証しない」でも Preferred ではなく Required で接続する。
+/// Preferred だとサーバーが TLS 非対応と答えたときに黙って暗号化なしで続行してしまい、
+/// 本番ガードや「暗号化なしで再接続しない」設定を素通りするため。
+fn apply_mysql_tls(opts: MySqlConnectOptions, profile: &ConnectionProfile) -> Result<MySqlConnectOptions, String> {
+    let mode = match effective_tls_mode(profile) {
+        TlsMode::NoVerify => MySqlSslMode::Required,
+        TlsMode::Verify => MySqlSslMode::VerifyIdentity,
+    };
+    let mut opts = opts.ssl_mode(mode);
+    if matches!(mode, MySqlSslMode::VerifyIdentity) {
+        if let Some(ca) = tls_ca_path(profile)? {
+            opts = opts.ssl_ca(ca);
+        }
+    }
+    Ok(opts)
+}
+
+/// PostgreSQL の TLS 設定（考え方は apply_mysql_tls と同じ）
+fn apply_pg_tls(opts: PgConnectOptions, profile: &ConnectionProfile) -> Result<PgConnectOptions, String> {
+    let mode = match effective_tls_mode(profile) {
+        TlsMode::NoVerify => PgSslMode::Require,
+        TlsMode::Verify => PgSslMode::VerifyFull,
+    };
+    let mut opts = opts.ssl_mode(mode);
+    if matches!(mode, PgSslMode::VerifyFull) {
+        if let Some(ca) = tls_ca_path(profile)? {
+            opts = opts.ssl_root_cert(ca);
+        }
+    }
+    Ok(opts)
 }
 
 pub struct SqlCancelSignal {
@@ -994,6 +1070,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let opts = apply_mysql_tls(opts, &profile)?;
             let mut tls_plain = false;
             let mut conn = match tokio::time::timeout(
                 Duration::from_secs(12),
@@ -1003,13 +1080,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             {
                 Ok(Ok(c)) => c,
                 Ok(Err(e)) => {
-                    let err_low = e.to_string().to_lowercase();
-                    let is_tls_err = err_low.contains("handshake")
-                        || err_low.contains("tls")
-                        || err_low.contains("ssl")
-                        || err_low.contains("alert")
-                        || err_low.contains("certificate")
-                        || err_low.contains("protocol");
+                    let is_tls_err = is_tls_error(&e.to_string());
                     if is_tls_err {
                         ensure_tls_fallback_allowed(&profile, "MySQL", &e.to_string())?;
                         tls_plain = true;
@@ -1068,6 +1139,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let opts = apply_pg_tls(opts, &profile)?;
             let mut tls_plain = false;
             let mut conn = match tokio::time::timeout(
                 Duration::from_secs(12),
@@ -1077,12 +1149,7 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
             {
                 Ok(Ok(c)) => c,
                 Ok(Err(e)) => {
-                    let err_low = e.to_string().to_lowercase();
-                    let is_tls_err = err_low.contains("handshake")
-                        || err_low.contains("tls")
-                        || err_low.contains("ssl")
-                        || err_low.contains("alert")
-                        || err_low.contains("certificate");
+                    let is_tls_err = is_tls_error(&e.to_string());
                     if is_tls_err {
                         ensure_tls_fallback_allowed(&profile, "PostgreSQL", &e.to_string())?;
                         tls_plain = true;
@@ -1194,6 +1261,7 @@ pub async fn connect_profile(
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let opts = apply_mysql_tls(opts, &profile)?;
             let mut tls_plain = false;
             let (pool, resolved_opts) = match MySqlPoolOptions::new()
                 .max_connections(1)
@@ -1203,13 +1271,7 @@ pub async fn connect_profile(
             {
                 Ok(p) => (p, opts),
                 Err(e) => {
-                    let err_low = e.to_string().to_lowercase();
-                    let is_tls_err = err_low.contains("handshake")
-                        || err_low.contains("tls")
-                        || err_low.contains("ssl")
-                        || err_low.contains("alert")
-                        || err_low.contains("certificate")
-                        || err_low.contains("protocol");
+                    let is_tls_err = is_tls_error(&e.to_string());
                     if is_tls_err {
                         ensure_tls_fallback_allowed(&profile, "MySQL", &e.to_string())?;
                         tls_plain = true;
@@ -1287,6 +1349,7 @@ pub async fn connect_profile(
             if !profile.database.trim().is_empty() {
                 opts = opts.database(profile.database.trim());
             }
+            let opts = apply_pg_tls(opts, &profile)?;
             let mut tls_plain = false;
             let (pool, resolved_opts) = match PgPoolOptions::new()
                 .max_connections(1)
@@ -1296,12 +1359,7 @@ pub async fn connect_profile(
             {
                 Ok(p) => (p, opts),
                 Err(e) => {
-                    let err_low = e.to_string().to_lowercase();
-                    let is_tls_err = err_low.contains("handshake")
-                        || err_low.contains("tls")
-                        || err_low.contains("ssl")
-                        || err_low.contains("alert")
-                        || err_low.contains("certificate");
+                    let is_tls_err = is_tls_error(&e.to_string());
                     if is_tls_err {
                         ensure_tls_fallback_allowed(&profile, "PostgreSQL", &e.to_string())?;
                         tls_plain = true;
@@ -3542,6 +3600,119 @@ mod tls_fallback_tests {
     fn setting_off_wins_over_ssh_tunnel() {
         let p = profile(r#"{"id":"a","name":"p","engine":"mysql","environment":"dev","allowTlsFallback":false,"useSshTunnel":true}"#);
         assert!(ensure_tls_fallback_allowed(&p, "MySQL", "tls").is_err());
+    }
+
+    #[test]
+    fn legacy_profile_defaults_to_no_verify() {
+        let p = profile(r#"{"id":"a","name":"dev","engine":"mysql"}"#);
+        assert_eq!(p.tls_mode, TlsMode::NoVerify);
+        assert_eq!(p.tls_ca_file, "");
+    }
+
+    #[test]
+    fn verifying_modes_never_fall_back_to_plaintext() {
+        // SSH トンネル・フォールバック許可・開発タグでも、検証モードなら迂回しない
+        let p = profile(r#"{"id":"a","name":"d","engine":"postgresql","environment":"dev","allowTlsFallback":true,"useSshTunnel":true,"tlsMode":"verify"}"#);
+        let err = ensure_tls_fallback_allowed(&p, "PostgreSQL", "invalid peer certificate").unwrap_err();
+        assert!(err.contains("CA 証明書ファイル"), "{err}");
+    }
+
+    #[test]
+    fn verify_over_ssh_tunnel_encrypts_without_cert_check() {
+        let p = profile(r#"{"id":"a","name":"d","engine":"mysql","tlsMode":"verify","useSshTunnel":true}"#);
+        assert_eq!(effective_tls_mode(&p), TlsMode::NoVerify);
+        let p = profile(r#"{"id":"a","name":"d","engine":"mysql","tlsMode":"verify"}"#);
+        assert_eq!(effective_tls_mode(&p), TlsMode::Verify);
+    }
+
+    #[test]
+    fn missing_ca_file_is_reported() {
+        let p = profile(r#"{"id":"a","name":"d","engine":"mysql","tlsMode":"verify","tlsCaFile":"/nonexistent/kiri-ca.pem"}"#);
+        let err = apply_mysql_tls(MySqlConnectOptions::new(), &p).unwrap_err();
+        assert!(err.contains("見つかりません"), "{err}");
+    }
+
+    #[test]
+    fn server_without_tls_counts_as_tls_error() {
+        // MySQL / PostgreSQL ともに Required/Require でサーバーが TLS 非対応のときの sqlx のメッセージ
+        assert!(is_tls_error("error occurred while attempting to establish a TLS connection: server does not support TLS"));
+        assert!(!is_tls_error("Access denied for user 'root'@'localhost' (using password: YES)"));
+    }
+}
+
+/// 実 DB で TLS の扱いを確かめるテスト（KIRISQL_TEST_TLS=1 のときだけ動く。本番 DB には向けないこと）。
+///   KIRISQL_TEST_TLS_MYSQL_PLAIN=host:port  TLS 非対応の MySQL/MariaDB（ユーザー kiri / kiripw）
+///   KIRISQL_TEST_TLS_MYSQL=host:port        TLS 対応の MySQL/MariaDB
+///   KIRISQL_TEST_TLS_PG=host:port           TLS 対応の PostgreSQL
+///   KIRISQL_TEST_TLS_CA=/path/ca.pem        上の2台のサーバー証明書を発行した CA
+///   KIRISQL_TEST_TLS_HOST=db.kiri.test      証明書のホスト名（127.0.0.1 に解決されること）
+#[cfg(test)]
+mod tls_real_db_tests {
+    use super::*;
+
+    fn env(k: &str) -> Option<String> {
+        if std::env::var("KIRISQL_TEST_TLS").ok().as_deref() != Some("1") {
+            return None;
+        }
+        std::env::var(k).ok()
+    }
+
+    fn prof(engine: &str, addr: &str, extra: &str) -> ConnectionProfile {
+        let (host, port) = addr.rsplit_once(':').unwrap();
+        serde_json::from_str(&format!(
+            r#"{{"id":"t","name":"t","engine":"{engine}","host":"{host}","port":{port},"username":"kiri","password":"kiripw"{extra}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn plaintext_server_goes_through_the_guard() {
+        let Some(addr) = env("KIRISQL_TEST_TLS_MYSQL_PLAIN") else { return };
+        // 開発タグ・フォールバック許可: 暗号化なしで接続し、そのことを知らせる
+        let ok = test_connection(prof("mysql", &addr, r#","environment":"dev""#)).await.unwrap();
+        assert!(ok.contains("暗号化なしで接続しました"), "{ok}");
+        // 本番タグ: 以前は Preferred で黙って平文接続していた。今は拒否する
+        let err = test_connection(prof("mysql", &addr, r#","environment":"prod""#)).await.unwrap_err();
+        assert!(err.contains("本番環境"), "{err}");
+        // フォールバック不許可
+        let err = test_connection(prof("mysql", &addr, r#","allowTlsFallback":false"#)).await.unwrap_err();
+        assert!(err.contains("暗号化なしでは接続しません"), "{err}");
+        // 検証モード
+        let err = test_connection(prof("mysql", &addr, r#","tlsMode":"verify""#)).await.unwrap_err();
+        assert!(err.contains("証明書を検証する設定"), "{err}");
+    }
+
+    async fn check_tls_server(engine: &str, addr: &str) {
+        let ca = env("KIRISQL_TEST_TLS_CA").unwrap();
+        let host = env("KIRISQL_TEST_TLS_HOST").unwrap();
+        let port = addr.rsplit_once(':').unwrap().1;
+        let by_name = format!("{host}:{port}");
+        let ca_json = format!(r#","tlsCaFile":"{ca}""#);
+
+        // 検証しない: 自己署名（未知の CA）でも暗号化してつながる
+        let ok = test_connection(prof(engine, addr, r#","environment":"prod""#)).await.unwrap();
+        assert!(!ok.contains("暗号化なし"), "{ok}");
+        // 検証する・CA ファイルなし: OS の認証局では検証できないので失敗（平文にもならない）
+        let err = test_connection(prof(engine, &by_name, r#","tlsMode":"verify""#)).await.unwrap_err();
+        assert!(err.contains("証明書を検証する設定"), "{err}");
+        // 検証する・CA ファイルあり・IP で接続: 証明書の名前と一致しないので失敗
+        let err = test_connection(prof(engine, addr, &format!(r#","tlsMode":"verify"{ca_json}"#))).await.unwrap_err();
+        assert!(err.contains("証明書を検証する設定"), "{err}");
+        // 証明書の名前で接続すれば成功
+        let ok = test_connection(prof(engine, &by_name, &format!(r#","tlsMode":"verify"{ca_json}"#))).await.unwrap();
+        assert!(!ok.contains("暗号化なし"), "{ok}");
+    }
+
+    #[tokio::test]
+    async fn mysql_certificate_verification() {
+        let Some(addr) = env("KIRISQL_TEST_TLS_MYSQL") else { return };
+        check_tls_server("mysql", &addr).await;
+    }
+
+    #[tokio::test]
+    async fn pg_certificate_verification() {
+        let Some(addr) = env("KIRISQL_TEST_TLS_PG") else { return };
+        check_tls_server("postgresql", &addr).await;
     }
 }
 

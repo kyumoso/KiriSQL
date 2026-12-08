@@ -23,7 +23,14 @@ export interface ConnectionProfile {
   sshIdentityFile: string;
   /** TLS に失敗したとき暗号化なしで再接続するか（未設定は true 扱い。本番タグでは常に再接続しない） */
   allowTlsFallback?: boolean;
+  /** サーバー証明書の検証方法（未設定は "noVerify"） */
+  tlsMode?: TlsMode;
+  /** 証明書の検証に使う CA 証明書ファイル (PEM)。空なら OS が信頼する認証局を使う */
+  tlsCaFile?: string;
 }
+
+/** noVerify: 暗号化のみ（証明書は検証しない） / verify: 証明書の認証局とホスト名を検証する */
+export type TlsMode = "noVerify" | "verify";
 
 export interface ColumnMeta {
   name: string;
