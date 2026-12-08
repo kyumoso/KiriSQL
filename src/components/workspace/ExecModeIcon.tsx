@@ -30,7 +30,7 @@ export function ExecModeIcon({ mode, size = 16 }: { mode: ExecMode; size?: numbe
       d="M1.1 0.9 L5.6 3.3 L1.1 5.7 Z"
       fill={on}
       stroke="var(--exec-icon-outline, #136b34)"
-      strokeWidth={1}
+      strokeWidth={0.5}
     />
   );
 
