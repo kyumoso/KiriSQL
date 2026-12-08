@@ -1022,6 +1022,12 @@ body,
   white-space: nowrap;
 }
 
+.kiri-grid .grid-spacer-row td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .kiri-grid thead th {
   position: sticky;
   top: 0;
@@ -3846,6 +3852,34 @@ textarea {
   cursor: pointer;
 }
 
+.row-limit-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.row-limit-picker:hover {
+  background: var(--bg-hover);
+}
+
+.row-limit-picker select {
+  height: 19px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+
 .tx-active-badge {
   display: inline-flex;
   align-items: center;
@@ -4032,6 +4066,28 @@ textarea {
   font-size: 11.5px;
   font-weight: 500;
   flex-shrink: 0;
+}
+
+.truncated-notice-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.truncated-limit-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.truncated-limit-select select {
+  font-size: 11.5px;
+  padding: 1px 4px;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 4px;
 }
 
 .pwd-prompt-modal {

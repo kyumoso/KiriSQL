@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { getResultRowLimit } from "./resultRowLimit";
 import type {
   BatchExecutionResponse,
   ConnectionProfile,
@@ -60,7 +61,12 @@ export const api = {
     mode: "caret" | "from_caret" | "all" | "procedure";
     stopOnError: boolean;
     rollbackOnError?: boolean;
-  }) => invoke<BatchExecutionResponse>("execute_sql_batch", params),
+  }) =>
+    // 取得上限はアプリ共通の設定（メニュー / 打ち切りバナーから変更）を毎回渡す
+    invoke<BatchExecutionResponse>("execute_sql_batch", {
+      ...params,
+      maxRows: getResultRowLimit(),
+    }),
   listSqlFilesInDir: (dirPath: string) =>
     invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),
   statSqlFiles: (paths: string[]) =>
