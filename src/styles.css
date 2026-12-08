@@ -4530,3 +4530,63 @@ label.share-row:hover {
   color: var(--text-secondary);
   white-space: normal;
 }
+
+/* ---- 幅が狭いときの縮退表示 (コンテナクエリ) ----
+ * バー自身の幅で判定する。container-type は重なり順の文脈を作るので、
+ * ドロップダウンが下のエディタに隠れないよう z-index を持たせる。 */
+.top-btn-label {
+  white-space: nowrap;
+}
+
+.global-top-bar,
+.a5-query-icon-bar {
+  container-type: inline-size;
+  position: relative;
+  z-index: 30;
+}
+
+/* 上部バーのメニューはエディタツールバーより手前に出す */
+.global-top-bar {
+  z-index: 40;
+}
+
+.global-top-bar > .top-bar-group,
+.a5-query-icon-bar > * {
+  flex-shrink: 0;
+}
+
+.tx-auto-rb-toggle .rb-short {
+  display: none;
+}
+
+/* 上部バー: 全ラベルが収まらない幅ではアイコンのみ（名前はツールチップ） */
+@container (max-width: 1180px) {
+  .global-top-bar .top-btn-label {
+    display: none;
+  }
+  .global-top-bar .top-btn {
+    padding: 0 7px;
+  }
+}
+
+/* エディタツールバー: 編集系(⌘Z/⌘X/⌘C/⌘V で代替可) → インデント系 → ROLLBACK表記短縮 の順に畳む */
+@container (max-width: 680px) {
+  .a5-query-icon-bar .qtb-edit {
+    display: none;
+  }
+}
+
+@container (max-width: 550px) {
+  .a5-query-icon-bar .qtb-indent {
+    display: none;
+  }
+}
+
+@container (max-width: 475px) {
+  .tx-auto-rb-toggle .rb-full {
+    display: none;
+  }
+  .tx-auto-rb-toggle .rb-short {
+    display: inline;
+  }
+}

@@ -140,14 +140,14 @@ export function QueryToolbar(p: Props) {
         <GitCompare size={14} className="ico-blue" />
       </button>
       <span className="bar-sep" />
-      <button className="icon-mini-btn" title="元に戻す (⌘Z)" onClick={() => editor()?.undo()}>
+      <button className="icon-mini-btn qtb-edit" title="元に戻す (⌘Z)" onClick={() => editor()?.undo()}>
         <Undo2 size={14} className="ico-amber" />
       </button>
-      <button className="icon-mini-btn" title="やり直す (⇧⌘Z)" onClick={() => editor()?.redo()}>
+      <button className="icon-mini-btn qtb-edit" title="やり直す (⇧⌘Z)" onClick={() => editor()?.redo()}>
         <Redo2 size={14} className="ico-green" />
       </button>
       <button
-        className="icon-mini-btn"
+        className="icon-mini-btn qtb-edit"
         title="切り取り (⌘X)"
         onClick={() => {
           editor()?.focus();
@@ -157,7 +157,7 @@ export function QueryToolbar(p: Props) {
         <Scissors size={14} className="ico-crimson" />
       </button>
       <button
-        className="icon-mini-btn"
+        className="icon-mini-btn qtb-edit"
         title="コピー (⌘C)"
         onClick={() => {
           editor()?.focus();
@@ -167,7 +167,7 @@ export function QueryToolbar(p: Props) {
         <Copy size={14} className="ico-slate" />
       </button>
       <button
-        className="icon-mini-btn"
+        className="icon-mini-btn qtb-edit"
         title="貼り付け (⌘V)"
         onClick={async () => {
           const txt = await navigator.clipboard.readText().catch(() => "");
@@ -176,7 +176,7 @@ export function QueryToolbar(p: Props) {
       >
         <ClipboardPaste size={14} className="ico-amber" />
       </button>
-      <span className="bar-sep" />
+      <span className="bar-sep qtb-edit" />
       <button
         className="icon-mini-btn"
         title="コミット (COMMIT)"
@@ -202,7 +202,8 @@ export function QueryToolbar(p: Props) {
           checked={p.rollbackOnError}
           onChange={(e) => p.onChangeRollbackOnError(e.target.checked)}
         />
-        <span>エラー時ROLLBACK</span>
+        <span className="rb-full">エラー時ROLLBACK</span>
+        <span className="rb-short">自動RB</span>
       </label>
       {p.inTransaction && (
         <span className="tx-active-badge" title="このタブでは未コミットのトランザクションが開いています">
@@ -213,13 +214,13 @@ export function QueryToolbar(p: Props) {
       <button className="icon-mini-btn" title="SQL自動整形 (F9)" onClick={p.onFormat}>
         <AlignLeft size={14} className="ico-blue" />
       </button>
-      <button className="icon-mini-btn" title="選択行のコメント切替 (⌘/)" onClick={() => editor()?.toggleComment()}>
+      <button className="icon-mini-btn qtb-indent" title="選択行のコメント切替 (⌘/)" onClick={() => editor()?.toggleComment()}>
         <Hash size={14} className="ico-green" />
       </button>
-      <button className="icon-mini-btn" title="インデントを増やす" onClick={() => editor()?.indent()}>
+      <button className="icon-mini-btn qtb-indent" title="インデントを増やす" onClick={() => editor()?.indent()}>
         <IndentIncrease size={14} className="ico-slate" />
       </button>
-      <button className="icon-mini-btn" title="インデントを減らす" onClick={() => editor()?.outdent()}>
+      <button className="icon-mini-btn qtb-indent" title="インデントを減らす" onClick={() => editor()?.outdent()}>
         <IndentDecrease size={14} className="ico-slate" />
       </button>
       <button className="icon-mini-btn" title="ER図タブを開く (⌘G)" disabled={!p.hasSession} onClick={p.onOpenEr}>

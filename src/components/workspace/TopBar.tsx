@@ -70,11 +70,11 @@ export function TopBar(p: Props) {
   return (
     <header className="global-top-bar">
       <div className="top-bar-group">
-        <button className="top-btn" onClick={p.onNewSql}>
-          <FilePlus size={14} className="ico-amber" /> 新規SQL
+        <button className="top-btn" title="新規SQL (⌘T)" onClick={p.onNewSql}>
+          <FilePlus size={14} className="ico-amber" /> <span className="top-btn-label">新規SQL</span>
         </button>
-        <button className="top-btn" onClick={p.onOpenSql}>
-          <FolderOpen size={14} className="ico-amber" /> 開く
+        <button className="top-btn" title="SQLファイルを開く (⌘O)" onClick={p.onOpenSql}>
+          <FolderOpen size={14} className="ico-amber" /> <span className="top-btn-label">開く</span>
         </button>
         <button
           className="top-btn"
@@ -82,10 +82,10 @@ export function TopBar(p: Props) {
           disabled={!p.hasProfile}
           onClick={p.onOpenBatchRun}
         >
-          <Play size={13} className="ico-green" /> 一括実行
+          <Play size={13} className="ico-green" /> <span className="top-btn-label">一括実行</span>
         </button>
-        <button className="top-btn" onClick={p.onOpenConnections}>
-          <Database size={14} className="ico-blue" /> DB接続
+        <button className="top-btn" title="DB接続 (⌘K)" onClick={p.onOpenConnections}>
+          <Database size={14} className="ico-blue" /> <span className="top-btn-label">DB接続</span>
         </button>
         <button
           className="top-btn"
@@ -93,45 +93,47 @@ export function TopBar(p: Props) {
           disabled={!p.hasConnectedProfiles}
           onClick={p.onOpenTableSearch}
         >
-          <Search size={14} className="ico-blue" /> テーブル検索
+          <Search size={14} className="ico-blue" /> <span className="top-btn-label">テーブル検索</span>
         </button>
-        <button className="top-btn" disabled={!p.hasSession} onClick={p.onRefreshSchema}>
-          <RefreshCw size={14} className="ico-teal" /> 再取得
+        <button className="top-btn" title="スキーマ情報を再取得" disabled={!p.hasSession} onClick={p.onRefreshSchema}>
+          <RefreshCw size={14} className="ico-teal" /> <span className="top-btn-label">再取得</span>
         </button>
         <span className="bar-sep" />
         <button
           className={`top-btn ${p.isReadOnly ? "ro-active" : ""}`}
+          title={p.isReadOnly ? "保護ロック中 (クリックで解除)" : "保護ロック"}
           disabled={!p.hasProfile}
           onClick={p.onToggleReadOnly}
         >
           {p.isReadOnly ? <Lock size={14} /> : <LockOpen size={14} />}
-          保護ロック
+          <span className="top-btn-label">保護ロック</span>
         </button>
-        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenDummy}>
-          <Sparkles size={14} className="ico-purple" /> ダミー投入
+        <button className="top-btn" title="ダミーデータ投入" disabled={!p.hasSession} onClick={p.onOpenDummy}>
+          <Sparkles size={14} className="ico-purple" /> <span className="top-btn-label">ダミー投入</span>
         </button>
-        <button className="top-btn" onClick={p.onOpenHistory}>
-          <Clock size={14} className="ico-slate" /> SQL履歴
+        <button className="top-btn" title="SQL履歴" onClick={p.onOpenHistory}>
+          <Clock size={14} className="ico-slate" /> <span className="top-btn-label">SQL履歴</span>
         </button>
       </div>
 
       <div className="top-bar-group">
-        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenDataDiff}>
-          <ArrowLeftRight size={14} className="ico-blue" /> データ比較
+        <button className="top-btn" title="データ比較" disabled={!p.hasSession} onClick={p.onOpenDataDiff}>
+          <ArrowLeftRight size={14} className="ico-blue" /> <span className="top-btn-label">データ比較</span>
         </button>
-        <button className="top-btn" disabled={!p.hasSession} onClick={p.onOpenMigration}>
-          <GitBranch size={14} className="ico-purple" /> 移行DDL
+        <button className="top-btn" title="移行DDL" disabled={!p.hasSession} onClick={p.onOpenMigration}>
+          <GitBranch size={14} className="ico-purple" /> <span className="top-btn-label">移行DDL</span>
         </button>
         <div className="dropdown-anchor">
           <button
             className="top-btn"
+            title="定義書出力"
             disabled={!p.hasSession}
             onClick={(e) => {
               e.stopPropagation();
               p.onToggleDocMenu();
             }}
           >
-            <FileText size={14} className="ico-teal" /> 定義書出力
+            <FileText size={14} className="ico-teal" /> <span className="top-btn-label">定義書出力</span>
           </button>
           {p.docMenuOpen && (
             <div className="popup-menu right-align" onClick={(e) => e.stopPropagation()}>
@@ -158,12 +160,13 @@ export function TopBar(p: Props) {
         <div className="dropdown-anchor">
           <button
             className="top-btn"
+            title="メニュー"
             onClick={(e) => {
               e.stopPropagation();
               p.onToggleMoreMenu();
             }}
           >
-            <Ellipsis size={14} className="ico-blue" /> メニュー
+            <Ellipsis size={14} className="ico-blue" /> <span className="top-btn-label">メニュー</span>
           </button>
           {p.moreMenuOpen && (
             <div className="popup-menu right-align" onClick={(e) => e.stopPropagation()}>
