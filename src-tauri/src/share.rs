@@ -3,7 +3,7 @@
 //! .kiri は UTF-8 の JSON で、パスワードは含めない（受け取った人が初回接続時に入力する）。
 //! 読み込み時は未知の項目を無視するので、将来項目が増えても古いバージョンで開ける。
 
-use crate::models::{ConnectionProfile, DbEngine, EnvTag};
+use crate::models::{ConnectionProfile, DbEngine, EnvTag, TlsMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -68,6 +68,10 @@ struct SharedConnection {
     ssh_identity_file: String,
     #[serde(default = "default_true")]
     allow_tls_fallback: bool,
+    #[serde(default)]
+    tls_mode: TlsMode,
+    #[serde(default)]
+    tls_ca_file: String,
 }
 
 fn default_true() -> bool {
@@ -111,6 +115,8 @@ fn to_shared(p: &ConnectionProfile, home: Option<&Path>) -> SharedConnection {
         ssh_user: p.ssh_user.clone(),
         ssh_identity_file: portable_home_path(&p.ssh_identity_file, home),
         allow_tls_fallback: p.allow_tls_fallback,
+        tls_mode: p.tls_mode,
+        tls_ca_file: portable_home_path(&p.tls_ca_file, home),
     }
 }
 
@@ -154,6 +160,8 @@ fn from_shared(c: SharedConnection) -> ConnectionProfile {
         ssh_user: clip(c.ssh_user),
         ssh_identity_file: clip(c.ssh_identity_file),
         allow_tls_fallback: c.allow_tls_fallback,
+        tls_mode: c.tls_mode,
+        tls_ca_file: clip(c.tls_ca_file),
     }
 }
 
@@ -281,6 +289,8 @@ mod tests {
             ssh_user: "ec2-user".into(),
             ssh_identity_file: "/home/alice/.ssh/id_ed25519".into(),
             allow_tls_fallback: false,
+            tls_mode: TlsMode::Verify,
+            tls_ca_file: "/home/alice/certs/ca.pem".into(),
         }
     }
 
@@ -320,6 +330,8 @@ mod tests {
         );
         assert_eq!(p.ssh_identity_file, "~/.ssh/id_ed25519");
         assert!(!p.allow_tls_fallback);
+        assert_eq!(p.tls_mode, TlsMode::Verify);
+        assert_eq!(p.tls_ca_file, "~/certs/ca.pem");
         assert_eq!(p.password, "");
         assert!(
             !p.save_password,
