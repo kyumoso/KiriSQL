@@ -720,6 +720,7 @@ body,
 
 .split-run-wrap {
   position: relative;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: stretch;
   height: 22px;
@@ -732,8 +733,9 @@ body,
 .split-run-main {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 0 7px;
+  white-space: nowrap;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -760,6 +762,25 @@ body,
 
 .split-run-drop:hover {
   background: rgba(40, 160, 86, 0.22);
+}
+
+.split-run-main:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.exec-mode-icon {
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+.exec-mode-menu .popup-item-label {
+  gap: 7px;
+}
+
+.popup-item:hover:not(:disabled) .exec-mode-icon {
+  --exec-icon-on: #ffffff;
+  color: #ffffff;
 }
 
 /* Editor Column Ruler (A5M2 style) */

@@ -23,13 +23,7 @@ import {
 } from "lucide-react";
 import type { ExecMode } from "../../hooks/useSqlExecution";
 import type { SqlEditorHandle } from "../SqlEditorPane";
-
-const EXEC_MODE_LABEL: Record<ExecMode, string> = {
-  caret: "キャレット位置",
-  from_caret: "キャレット以降",
-  all: "先頭からすべて",
-  procedure: "プロシージャ",
-};
+import { ExecModeIcon } from "./ExecModeIcon";
 
 const EXEC_MODE_MENU: [ExecMode, string][] = [
   ["caret", "キャレット位置 (標準)"],
@@ -37,6 +31,8 @@ const EXEC_MODE_MENU: [ExecMode, string][] = [
   ["all", "先頭からすべて"],
   ["procedure", "プロシージャ (全体)"],
 ];
+
+const EXEC_MODE_LABEL = Object.fromEntries(EXEC_MODE_MENU) as Record<ExecMode, string>;
 
 interface Props {
   editorRef: RefObject<SqlEditorHandle | null>;
@@ -81,15 +77,16 @@ export function QueryToolbar(p: Props) {
           className="split-run-main"
           disabled={p.isExecuting}
           onClick={p.onExecute}
-          title="SQL実行 (⌘Return / F5)"
+          title={p.isExecuting ? "実行中..." : `SQL実行: ${EXEC_MODE_LABEL[p.execMode]} (⌘Return / F5)`}
+          aria-label={`SQL実行: ${EXEC_MODE_LABEL[p.execMode]}`}
         >
           <Play size={11} className="ico-green" fill="#28b45c" />
-          <span>{p.isExecuting ? "実行中..." : EXEC_MODE_LABEL[p.execMode]}</span>
+          <ExecModeIcon mode={p.execMode} size={15} />
         </button>
         <button
           className="split-run-drop"
           disabled={p.isExecuting}
-          title="SQL実行モードを切替"
+          title={`SQL実行モードを切替 (現在: ${EXEC_MODE_LABEL[p.execMode]})`}
           onClick={(e) => {
             e.stopPropagation();
             p.onToggleRunMenu();
@@ -98,7 +95,7 @@ export function QueryToolbar(p: Props) {
           <ChevronDown size={11} />
         </button>
         {p.runMenuOpen && (
-          <div className="popup-menu left-align" onClick={(e) => e.stopPropagation()}>
+          <div className="popup-menu left-align exec-mode-menu" onClick={(e) => e.stopPropagation()}>
             {EXEC_MODE_MENU.map(([m, lbl]) => (
               <button
                 key={m}
@@ -107,6 +104,7 @@ export function QueryToolbar(p: Props) {
               >
                 <span className="popup-item-label">
                   <span className="popup-check">{p.execMode === m ? "✓" : ""}</span>
+                  <ExecModeIcon mode={m} />
                   {lbl}
                 </span>
               </button>
