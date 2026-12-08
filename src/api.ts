@@ -61,11 +61,13 @@ export const api = {
     mode: "caret" | "from_caret" | "all" | "procedure";
     stopOnError: boolean;
     rollbackOnError?: boolean;
+    /** 取得上限を個別に指定する（0 = 上限なし）。省略時はアプリ共通の設定を使う */
+    maxRows?: number;
   }) =>
-    // 取得上限はアプリ共通の設定（メニュー / 打ち切りバナーから変更）を毎回渡す
+    // 取得上限は省略時はアプリ共通の設定（メニュー / 打ち切りバナーから変更）を渡す
     invoke<BatchExecutionResponse>("execute_sql_batch", {
       ...params,
-      maxRows: getResultRowLimit(),
+      maxRows: params.maxRows ?? getResultRowLimit(),
     }),
   listSqlFilesInDir: (dirPath: string) =>
     invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),

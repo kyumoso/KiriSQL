@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Play, X } from "lucide-react";
 import { api } from "../api";
-import { escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import { quoteQualifiedTable } from "../excelClipboard";
+import { computeDataDiff, DIFF_MAX_ROWS, type DiffEntry } from "../dataDiff";
 import type { DbEngine, DmlProgressEvent, TableMeta } from "../types";
 
 interface DataDiffModalProps {
@@ -11,14 +12,6 @@ interface DataDiffModalProps {
   tables: TableMeta[];
   onClose: () => void;
   onToast: (msg: string) => void;
-}
-
-interface DiffEntry {
-  kind: "added" | "deleted" | "changed";
-  key: string;
-  srcRow: (string | null)[] | null;
-  tgtRow: (string | null)[] | null;
-  changedCols: Set<number>;
 }
 
 export const DataDiffModal: React.FC<DataDiffModalProps> = ({
@@ -43,6 +36,8 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
   const [columns, setColumns] = useState<string[]>([]);
   const [diffs, setDiffs] = useState<DiffEntry[]>([]);
   const [syncSql, setSyncSql] = useState<string>("");
+  // 反映には生成した文の配列をそのまま使う（値に改行を含むと表示用テキストの行分割では文が壊れるため）
+  const [syncStmts, setSyncStmts] = useState<string[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
   const [status, setStatus] = useState<string>("比較元テーブルと比較先テーブルを選んで実行してください。");
   const [syncProg, setSyncProg] = useState<DmlProgressEvent | null>(null);
@@ -83,6 +78,11 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
     if (!srcTbl || !tgtTbl) return;
     setBusy(true);
     setStatus("データ差分を比較中...");
+    // 前回の結果が残ったまま「比較先へ反映」されないよう、先に消しておく
+    setDiffs([]);
+    setColumns([]);
+    setSyncSql("");
+    setSyncStmts([]);
     try {
       const qSrc = quoteQualifiedTable(
         srcTbl.schema && srcTbl.schema !== "main" ? `${srcTbl.schema}.${srcTbl.name}` : srcTbl.name,
@@ -92,98 +92,50 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
         tgtTbl.schema && tgtTbl.schema !== "main" ? `${tgtTbl.schema}.${tgtTbl.name}` : tgtTbl.name,
         engine
       );
-      const [rSrc, rTgt] = await Promise.all([
+      const pkCols = srcTbl.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+      if (pkCols.length === 0) {
+        setStatus(
+          `比較元 ${srcTbl.name} に主キーがないため比較できません（行の対応が取れず、誤った同期SQLになるため）。`
+        );
+        return;
+      }
+      // 行の取りこぼしで「削除」と誤判定しないよう、件数が多すぎるときは比較自体をやめる。
+      // 取得上限はアプリ共通の設定を使わず、ここで決めた件数 + 1 件だけ取って超過を検知する。
+      const fetchAll = (tabId: string, qTbl: string) =>
         api.executeSqlBatch({
           profileId,
-          tabId: "diff-src",
-          fullText: `SELECT * FROM ${qSrc} LIMIT 2000;`,
+          tabId,
+          fullText: `SELECT * FROM ${qTbl} LIMIT ${DIFF_MAX_ROWS + 1};`,
           selectedStart: null,
           selectedEnd: null,
           mode: "all",
           stopOnError: true,
-        }),
-        api.executeSqlBatch({
-          profileId,
-          tabId: "diff-tgt",
-          fullText: `SELECT * FROM ${qTgt} LIMIT 2000;`,
-          selectedStart: null,
-          selectedEnd: null,
-          mode: "all",
-          stopOnError: true,
-        }),
-      ]);
+          maxRows: DIFF_MAX_ROWS + 1,
+        });
+      const [rSrc, rTgt] = await Promise.all([fetchAll("diff-src", qSrc), fetchAll("diff-tgt", qTgt)]);
       const resSrc = rSrc.items[0]?.result;
       const resTgt = rTgt.items[0]?.result;
       if (!resSrc || resSrc.isError || !resTgt || resTgt.isError) {
         setStatus(resSrc?.statusMessage || resTgt?.statusMessage || "取得エラー");
         return;
       }
-      const cols = resSrc.columns;
-      setColumns(cols);
-
-      const pkCols = srcTbl.columns.filter((c) => c.isPrimaryKey).map((c) => c.name.toLowerCase());
-      const keyIndices =
-        pkCols.length > 0
-          ? pkCols
-              .map((pk) => cols.findIndex((c) => c.toLowerCase() === pk))
-              .filter((i) => i >= 0)
-          : [0];
-      const rowKey = (r: (string | null)[]) =>
-        keyIndices.map((i) => r[i] ?? "<NULL>").join("||");
-
-      const srcMap = new Map<string, (string | null)[]>();
-      resSrc.rows.forEach((r) => srcMap.set(rowKey(r), r));
-      const tgtMap = new Map<string, (string | null)[]>();
-      resTgt.rows.forEach((r) => tgtMap.set(rowKey(r), r));
-
-      const outDiffs: DiffEntry[] = [];
-      const stmts: string[] = [];
-      const lit = (v: string | null) =>
-        v === null ? "NULL" : escapeSqlStringLiteral(v, engine);
-      const qCols = cols.map((c) => quoteIdent(c, engine)).join(", ");
-
-      for (const [k, sRow] of srcMap.entries()) {
-        const tRow = tgtMap.get(k);
-        if (!tRow) {
-          outDiffs.push({ kind: "added", key: k, srcRow: sRow, tgtRow: null, changedCols: new Set() });
-          const vals = cols.map((_, ci) => lit(sRow[ci] ?? null)).join(", ");
-          stmts.push(`INSERT INTO ${qTgt} (${qCols}) VALUES (${vals});`);
-        } else {
-          const chg = new Set<number>();
-          cols.forEach((_, ci) => {
-            if ((sRow[ci] ?? null) !== (tRow[ci] ?? null)) chg.add(ci);
-          });
-          if (chg.size > 0) {
-            outDiffs.push({ kind: "changed", key: k, srcRow: sRow, tgtRow: tRow, changedCols: chg });
-            const sets = Array.from(chg)
-              .map((ci) => `${quoteIdent(cols[ci], engine)} = ${lit(sRow[ci] ?? null)}`)
-              .join(", ");
-            const wh = keyIndices
-              .map((ki) =>
-                tRow[ki] === null
-                  ? `${quoteIdent(cols[ki], engine)} IS NULL`
-                  : `${quoteIdent(cols[ki], engine)} = ${lit(tRow[ki] ?? null)}`
-              )
-              .join(" AND ");
-            stmts.push(`UPDATE ${qTgt} SET ${sets} WHERE ${wh};`);
-          }
-        }
+      const r = computeDataDiff({
+        src: resSrc,
+        tgt: resTgt,
+        pkCols,
+        engine,
+        qTgt,
+      });
+      if (!r.ok) {
+        setStatus(r.error);
+        return;
       }
-      for (const [k, tRow] of tgtMap.entries()) {
-        if (!srcMap.has(k)) {
-          outDiffs.push({ kind: "deleted", key: k, srcRow: null, tgtRow: tRow, changedCols: new Set() });
-          const wh = keyIndices
-            .map((ki) =>
-              tRow[ki] === null
-                ? `${quoteIdent(cols[ki], engine)} IS NULL`
-                : `${quoteIdent(cols[ki], engine)} = ${lit(tRow[ki] ?? null)}`
-            )
-            .join(" AND ");
-          stmts.push(`DELETE FROM ${qTgt} WHERE ${wh};`);
-        }
-      }
+      const outDiffs = r.diffs;
+      const stmts = r.stmts;
+      setColumns(r.columns);
       setDiffs(outDiffs);
       setSyncSql(stmts.join("\n"));
+      setSyncStmts(stmts);
       setStatus(
         `比較完了: 差分 ${outDiffs.length} 件 (追加 ${
           outDiffs.filter((d) => d.kind === "added").length
@@ -199,8 +151,8 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
   };
 
   const handleApplySync = async () => {
-    if (!syncSql.trim() || isReadOnly) return;
-    const stmts = syncSql.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (isReadOnly) return;
+    const stmts = syncStmts;
     if (stmts.length === 0) return;
     const jid = `diff-sync-${Date.now()}`;
     syncJobIdRef.current = jid;
