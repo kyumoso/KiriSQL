@@ -1,8 +1,10 @@
 import { escapeSqlStringLiteral, quoteIdent } from "./excelClipboard";
 import type { DbEngine } from "./types";
 
-/** 比較できる行数の上限（どちらかのテーブルがこれを超えたら比較しない） */
-export const DIFF_MAX_ROWS = 50_000;
+/** データ差分で 1 回に取得する行数（大きいテーブルはこの件数ずつ分割して取得する） */
+export const DIFF_CHUNK_ROWS = 10_000;
+/** 画面の一覧・同期SQL欄に表示する件数の上限（コピー・反映は全件） */
+export const DIFF_DISPLAY_LIMIT = 5_000;
 
 export type Row = (string | null)[];
 
@@ -37,18 +39,22 @@ export function computeDataDiff(params: {
   engine: DbEngine;
   /** 同期SQLの対象（比較先）のクォート済みテーブル名 */
   qTgt: string;
+  /** これを超える行数は比較しない（省略時は無制限） */
   maxRows?: number;
 }): DataDiffResult {
   const { src, tgt, pkCols, engine, qTgt } = params;
-  const maxRows = params.maxRows ?? DIFF_MAX_ROWS;
+  const maxRows = params.maxRows ?? Number.POSITIVE_INFINITY;
   if (pkCols.length === 0) {
     return { ok: false, error: "比較元に主キーがないため比較できません（行の対応が取れず、誤った同期SQLになるため）。" };
   }
-  const tooMany = (s: DiffSide) => !!s.truncated || s.rows.length > maxRows;
-  if (tooMany(src) || tooMany(tgt)) {
+  // 一部の行しか取れていないと、取れなかった行を「削除」と誤判定してしまう
+  if (src.truncated || tgt.truncated) {
+    return { ok: false, error: "全件を取得できなかったため比較できません。" };
+  }
+  if (src.rows.length > maxRows || tgt.rows.length > maxRows) {
     return {
       ok: false,
-      error: `行数が ${maxRows.toLocaleString("ja-JP")} 件を超えるテーブルは比較できません。WHERE で絞った SQL で確認するか、SQLダンプをご利用ください。`,
+      error: `行数が ${maxRows.toLocaleString("ja-JP")} 件を超えるテーブルは比較できません。`,
     };
   }
   const cols = src.columns;
@@ -120,4 +126,44 @@ export function computeDataDiff(params: {
     }
   }
   return { ok: true, columns: cols, diffs, stmts };
+}
+
+/** 主キー順に OFFSET で 1 ページ分を取る SELECT（主キー順なのでページ間で行が重複・欠落しない） */
+export function buildPagedSelect(qTbl: string, quotedPkCols: string[], limit: number, offset: number): string {
+  return `SELECT * FROM ${qTbl} ORDER BY ${quotedPkCols.join(", ")} LIMIT ${limit} OFFSET ${offset};`;
+}
+
+export class DiffCancelled extends Error {
+  constructor() {
+    super("中止しました");
+  }
+}
+
+/**
+ * テーブル全件を chunk 件ずつ分割して取得する。
+ * fetchPage は (offset, limit) の行を返す。返った行数が limit 未満になったら最後のページとみなす。
+ * isCancelled が true を返したら DiffCancelled を投げて止める。
+ */
+export async function fetchAllInChunks(params: {
+  fetchPage: (offset: number, limit: number) => Promise<DiffSide>;
+  chunk?: number;
+  onProgress?: (fetched: number) => void;
+  isCancelled?: () => boolean;
+}): Promise<DiffSide> {
+  const chunk = params.chunk ?? DIFF_CHUNK_ROWS;
+  let columns: string[] | null = null;
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += chunk) {
+    if (params.isCancelled?.()) throw new DiffCancelled();
+    const page = await params.fetchPage(offset, chunk);
+    if (params.isCancelled?.()) throw new DiffCancelled();
+    if (page.truncated || page.rows.length > chunk) {
+      throw new Error("分割取得の途中で行が打ち切られました。");
+    }
+    if (columns === null) columns = page.columns;
+    for (const r of page.rows) rows.push(r);
+    params.onProgress?.(rows.length);
+    if (page.rows.length < chunk) break;
+  }
+  return { columns: columns ?? [], rows };
 }
