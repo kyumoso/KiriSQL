@@ -1,7 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Play, X } from "lucide-react";
+import { Copy, Play, Square, X } from "lucide-react";
 import { api } from "../api";
-import { escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import { quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import {
+  buildPagedSelect,
+  computeDataDiff,
+  DIFF_DISPLAY_LIMIT,
+  DiffCancelled,
+  fetchAllInChunks,
+  type DiffEntry,
+} from "../dataDiff";
 import type { DbEngine, DmlProgressEvent, TableMeta } from "../types";
 
 interface DataDiffModalProps {
@@ -11,14 +19,6 @@ interface DataDiffModalProps {
   tables: TableMeta[];
   onClose: () => void;
   onToast: (msg: string) => void;
-}
-
-interface DiffEntry {
-  kind: "added" | "deleted" | "changed";
-  key: string;
-  srcRow: (string | null)[] | null;
-  tgtRow: (string | null)[] | null;
-  changedCols: Set<number>;
 }
 
 export const DataDiffModal: React.FC<DataDiffModalProps> = ({
@@ -43,11 +43,16 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
   const [columns, setColumns] = useState<string[]>([]);
   const [diffs, setDiffs] = useState<DiffEntry[]>([]);
   const [syncSql, setSyncSql] = useState<string>("");
+  // 反映には生成した文の配列をそのまま使う（値に改行を含むと表示用テキストの行分割では文が壊れるため）
+  const [syncStmts, setSyncStmts] = useState<string[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
   const [status, setStatus] = useState<string>("比較元テーブルと比較先テーブルを選んで実行してください。");
   const [syncProg, setSyncProg] = useState<DmlProgressEvent | null>(null);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const syncJobIdRef = useRef<string>("");
+  // 比較（分割取得）中かどうかと、中止の指示
+  const [diffing, setDiffing] = useState<boolean>(false);
+  const cancelRef = useRef<boolean>(false);
   const startTimeRef = useRef<number>(0);
 
   useEffect(() => {
@@ -63,6 +68,7 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
       })
       .catch(() => {});
     return () => {
+      cancelRef.current = true;
       unlisten?.();
       api.closeTabConnection(profileId, "diff-src").catch(() => {});
       api.closeTabConnection(profileId, "diff-tgt").catch(() => {});
@@ -82,7 +88,16 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
     const tgtTbl = realTables.find((t) => `${t.schema}.${t.name}` === tgtKey);
     if (!srcTbl || !tgtTbl) return;
     setBusy(true);
+    setDiffing(true);
+    cancelRef.current = false;
+    startTimeRef.current = Date.now();
+    setElapsedSec(0);
     setStatus("データ差分を比較中...");
+    // 前回の結果が残ったまま「比較先へ反映」されないよう、先に消しておく
+    setDiffs([]);
+    setColumns([]);
+    setSyncSql("");
+    setSyncStmts([]);
     try {
       const qSrc = quoteQualifiedTable(
         srcTbl.schema && srcTbl.schema !== "main" ? `${srcTbl.schema}.${srcTbl.name}` : srcTbl.name,
@@ -92,115 +107,106 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
         tgtTbl.schema && tgtTbl.schema !== "main" ? `${tgtTbl.schema}.${tgtTbl.name}` : tgtTbl.name,
         engine
       );
-      const [rSrc, rTgt] = await Promise.all([
-        api.executeSqlBatch({
-          profileId,
-          tabId: "diff-src",
-          fullText: `SELECT * FROM ${qSrc} LIMIT 2000;`,
-          selectedStart: null,
-          selectedEnd: null,
-          mode: "all",
-          stopOnError: true,
-        }),
-        api.executeSqlBatch({
-          profileId,
-          tabId: "diff-tgt",
-          fullText: `SELECT * FROM ${qTgt} LIMIT 2000;`,
-          selectedStart: null,
-          selectedEnd: null,
-          mode: "all",
-          stopOnError: true,
-        }),
-      ]);
-      const resSrc = rSrc.items[0]?.result;
-      const resTgt = rTgt.items[0]?.result;
-      if (!resSrc || resSrc.isError || !resTgt || resTgt.isError) {
-        setStatus(resSrc?.statusMessage || resTgt?.statusMessage || "取得エラー");
+      const pkCols = srcTbl.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+      if (pkCols.length === 0) {
+        setStatus(
+          `比較元 ${srcTbl.name} に主キーがないため比較できません（行の対応が取れず、誤った同期SQLになるため）。`
+        );
         return;
       }
-      const cols = resSrc.columns;
-      setColumns(cols);
-
-      const pkCols = srcTbl.columns.filter((c) => c.isPrimaryKey).map((c) => c.name.toLowerCase());
-      const keyIndices =
-        pkCols.length > 0
-          ? pkCols
-              .map((pk) => cols.findIndex((c) => c.toLowerCase() === pk))
-              .filter((i) => i >= 0)
-          : [0];
-      const rowKey = (r: (string | null)[]) =>
-        keyIndices.map((i) => r[i] ?? "<NULL>").join("||");
-
-      const srcMap = new Map<string, (string | null)[]>();
-      resSrc.rows.forEach((r) => srcMap.set(rowKey(r), r));
-      const tgtMap = new Map<string, (string | null)[]>();
-      resTgt.rows.forEach((r) => tgtMap.set(rowKey(r), r));
-
-      const outDiffs: DiffEntry[] = [];
-      const stmts: string[] = [];
-      const lit = (v: string | null) =>
-        v === null ? "NULL" : escapeSqlStringLiteral(v, engine);
-      const qCols = cols.map((c) => quoteIdent(c, engine)).join(", ");
-
-      for (const [k, sRow] of srcMap.entries()) {
-        const tRow = tgtMap.get(k);
-        if (!tRow) {
-          outDiffs.push({ kind: "added", key: k, srcRow: sRow, tgtRow: null, changedCols: new Set() });
-          const vals = cols.map((_, ci) => lit(sRow[ci] ?? null)).join(", ");
-          stmts.push(`INSERT INTO ${qTgt} (${qCols}) VALUES (${vals});`);
-        } else {
-          const chg = new Set<number>();
-          cols.forEach((_, ci) => {
-            if ((sRow[ci] ?? null) !== (tRow[ci] ?? null)) chg.add(ci);
-          });
-          if (chg.size > 0) {
-            outDiffs.push({ kind: "changed", key: k, srcRow: sRow, tgtRow: tRow, changedCols: chg });
-            const sets = Array.from(chg)
-              .map((ci) => `${quoteIdent(cols[ci], engine)} = ${lit(sRow[ci] ?? null)}`)
-              .join(", ");
-            const wh = keyIndices
-              .map((ki) =>
-                tRow[ki] === null
-                  ? `${quoteIdent(cols[ki], engine)} IS NULL`
-                  : `${quoteIdent(cols[ki], engine)} = ${lit(tRow[ki] ?? null)}`
-              )
-              .join(" AND ");
-            stmts.push(`UPDATE ${qTgt} SET ${sets} WHERE ${wh};`);
-          }
-        }
+      // 大きいテーブルも全件を比べられるよう、主キー順に DIFF_CHUNK_ROWS 件ずつ分割して取得する。
+      // 取得上限はアプリ共通の設定を使わず、1 ページ分 + 1 件を個別に渡す（打ち切りを検知するため）。
+      const qPk = pkCols.map((c) => quoteIdent(c, engine));
+      const runOne = async (tabId: string, sql: string, maxRows: number) => {
+        const res = await api.executeSqlBatch({
+          profileId,
+          tabId,
+          fullText: sql,
+          selectedStart: null,
+          selectedEnd: null,
+          mode: "all",
+          stopOnError: true,
+          maxRows,
+        });
+        const r0 = res.items[0]?.result;
+        if (!r0 || r0.isError) throw new Error(r0?.statusMessage || "取得エラー");
+        return r0;
+      };
+      const countOf = async (tabId: string, qTbl: string) => {
+        const r0 = await runOne(tabId, `SELECT COUNT(*) FROM ${qTbl};`, 1);
+        return Number(r0.rows[0]?.[0] ?? 0);
+      };
+      const [srcTotal, tgtTotal] = await Promise.all([countOf("diff-src", qSrc), countOf("diff-tgt", qTgt)]);
+      let srcDone = 0;
+      let tgtDone = 0;
+      const fmt = (n: number) => n.toLocaleString("ja-JP");
+      const showProgress = () =>
+        setStatus(
+          `取得中... 比較元 ${fmt(srcDone)} / ${fmt(srcTotal)} 行・比較先 ${fmt(tgtDone)} / ${fmt(tgtTotal)} 行`
+        );
+      showProgress();
+      const fetchSide = (tabId: string, qTbl: string, onProgress: (n: number) => void) =>
+        fetchAllInChunks({
+          fetchPage: (offset, limit) => runOne(tabId, buildPagedSelect(qTbl, qPk, limit, offset), limit + 1),
+          onProgress: (n) => {
+            onProgress(n);
+            showProgress();
+          },
+          isCancelled: () => cancelRef.current,
+        });
+      const [resSrc, resTgt] = await Promise.all([
+        fetchSide("diff-src", qSrc, (n) => (srcDone = n)),
+        fetchSide("diff-tgt", qTgt, (n) => (tgtDone = n)),
+      ]);
+      // 0 行の結果には列名が付かないことがあるので、テーブル定義の列名で補う
+      if (resSrc.columns.length === 0) resSrc.columns = srcTbl.columns.map((c) => c.name);
+      if (resTgt.columns.length === 0) resTgt.columns = tgtTbl.columns.map((c) => c.name);
+      setStatus(`比較中... (比較元 ${fmt(resSrc.rows.length)} 行・比較先 ${fmt(resTgt.rows.length)} 行)`);
+      await new Promise((r) => setTimeout(r, 0));
+      const r = computeDataDiff({
+        src: resSrc,
+        tgt: resTgt,
+        pkCols,
+        engine,
+        qTgt,
+      });
+      if (!r.ok) {
+        setStatus(r.error);
+        return;
       }
-      for (const [k, tRow] of tgtMap.entries()) {
-        if (!srcMap.has(k)) {
-          outDiffs.push({ kind: "deleted", key: k, srcRow: null, tgtRow: tRow, changedCols: new Set() });
-          const wh = keyIndices
-            .map((ki) =>
-              tRow[ki] === null
-                ? `${quoteIdent(cols[ki], engine)} IS NULL`
-                : `${quoteIdent(cols[ki], engine)} = ${lit(tRow[ki] ?? null)}`
-            )
-            .join(" AND ");
-          stmts.push(`DELETE FROM ${qTgt} WHERE ${wh};`);
-        }
-      }
-      setDiffs(outDiffs);
-      setSyncSql(stmts.join("\n"));
+      const outDiffs = r.diffs;
+      const stmts = r.stmts;
+      setColumns(r.columns);
+      // 一覧・SQL欄は先頭だけ表示する（数十万件を描画すると画面が固まるため）。コピー・反映は全件
+      setDiffs(outDiffs.slice(0, DIFF_DISPLAY_LIMIT));
+      setSyncSql(
+        stmts.slice(0, DIFF_DISPLAY_LIMIT).join("\n") +
+          (stmts.length > DIFF_DISPLAY_LIMIT
+            ? `\n-- ……ほか ${fmt(stmts.length - DIFF_DISPLAY_LIMIT)} 文（表示は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 文のみ。コピー・反映は全 ${fmt(stmts.length)} 文）`
+            : "")
+      );
+      setSyncStmts(stmts);
       setStatus(
-        `比較完了: 差分 ${outDiffs.length} 件 (追加 ${
+        `比較完了 (${fmt(resSrc.rows.length)} 行 / ${fmt(resTgt.rows.length)} 行): 差分 ${fmt(outDiffs.length)} 件${
+          outDiffs.length > DIFF_DISPLAY_LIMIT ? `（一覧は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 件のみ表示）` : ""
+        } (追加 ${
           outDiffs.filter((d) => d.kind === "added").length
         } / 変更 ${outDiffs.filter((d) => d.kind === "changed").length} / 削除 ${
           outDiffs.filter((d) => d.kind === "deleted").length
         })`
       );
     } catch (e) {
-      setStatus(`比較エラー: ${String(e)}`);
+      if (e instanceof DiffCancelled) setStatus("比較を中止しました。");
+      else setStatus(`比較エラー: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(false);
+      setDiffing(false);
     }
   };
 
   const handleApplySync = async () => {
-    if (!syncSql.trim() || isReadOnly) return;
-    const stmts = syncSql.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (isReadOnly) return;
+    const stmts = syncStmts;
     if (stmts.length === 0) return;
     const jid = `diff-sync-${Date.now()}`;
     syncJobIdRef.current = jid;
@@ -252,9 +258,15 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
               </option>
             ))}
           </select>
-          <button className="run-btn" disabled={busy} onClick={runDiff}>
-            <Play size={12} /> 差分比較を実行
-          </button>
+          {diffing ? (
+            <button className="btn-secondary" onClick={() => (cancelRef.current = true)}>
+              <Square size={12} /> 中止 ({elapsedSec.toFixed(0)} 秒)
+            </button>
+          ) : (
+            <button className="run-btn" disabled={busy} onClick={runDiff}>
+              <Play size={12} /> 差分比較を実行
+            </button>
+          )}
         </div>
 
         <div className="diff-split-body">
@@ -300,8 +312,8 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
                 <button
                   className="mini-pill"
                   onClick={async () => {
-                    if (!syncSql) return;
-                    await navigator.clipboard.writeText(syncSql);
+                    if (syncStmts.length === 0) return;
+                    await navigator.clipboard.writeText(syncStmts.join("\n"));
                     onToast("同期SQLをコピーしました。");
                   }}
                 >
