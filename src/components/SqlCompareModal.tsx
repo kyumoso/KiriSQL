@@ -3,6 +3,9 @@ import { Play, X } from "lucide-react";
 import { api } from "../api";
 import type { QueryResult } from "../types";
 
+/** 比較で取得する行数の上限。超えたら打ち切られたことを表示する */
+const COMPARE_MAX_ROWS = 50_000;
+
 interface SqlCompareModalProps {
   profileId: string;
   profileName: string;
@@ -53,19 +56,24 @@ export const SqlCompareModal: React.FC<SqlCompareModalProps> = ({
         selectedEnd: null,
         mode: "all",
         stopOnError: true,
+        // ツールバーの取得上限（既定 10,000 件）に左右されないよう、比較用の上限を個別に渡す
+        maxRows: COMPARE_MAX_ROWS,
       });
       const firstSelect = res.items.find((i) => !i.result.isError && i.result.columns.length > 0);
       if (!firstSelect) {
         setStatus("SELECT 結果セットが見つかりませんでした。");
         return;
       }
+      const cut = firstSelect.result.truncated || (which === "after" && beforeRes?.truncated)
+        ? ` ※ ${COMPARE_MAX_ROWS.toLocaleString("ja-JP")} 行で打ち切ったため、それ以降の行は比較していません。`
+        : "";
       if (which === "before") {
         setBeforeRes(firstSelect.result);
         setAfterRes(null);
-        setStatus(`処理前スナップショット取得完了 (${firstSelect.result.rows.length} 行)。更新後に「処理後を実行」を押してください。`);
+        setStatus(`処理前スナップショット取得完了 (${firstSelect.result.rows.length} 行)。更新後に「処理後を実行」を押してください。${cut}`);
       } else {
         setAfterRes(firstSelect.result);
-        setStatus(`処理後スナップショット取得完了 (${firstSelect.result.rows.length} 行)。差分をハイライト表示しています。`);
+        setStatus(`処理後スナップショット取得完了 (${firstSelect.result.rows.length} 行)。差分をハイライト表示しています。${cut}`);
       }
     } catch (e) {
       setStatus(`実行エラー: ${String(e)}`);
