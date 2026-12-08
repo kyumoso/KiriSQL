@@ -774,12 +774,17 @@ body,
   color: var(--text-primary);
 }
 
+[data-theme="dark"] .exec-mode-icon {
+  --exec-icon-outline: #b8f0cb;
+}
+
 .exec-mode-menu .popup-item-label {
   gap: 7px;
 }
 
 .popup-item:hover:not(:disabled) .exec-mode-icon {
   --exec-icon-on: #ffffff;
+  --exec-icon-outline: #ffffff;
   color: #ffffff;
 }
 

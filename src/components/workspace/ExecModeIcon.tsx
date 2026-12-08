@@ -25,7 +25,14 @@ export function ExecModeIcon({ mode, size = 16 }: { mode: ExecMode; size?: numbe
   };
 
   // 左上の小さな再生マーク（「実行」を表す共通要素）
-  const play = <path d="M0.9 0.6 L5.4 3 L0.9 5.4 Z" fill={on} stroke={on} strokeWidth={0.8} />;
+  const play = (
+    <path
+      d="M1.1 0.9 L5.6 3.3 L1.1 5.7 Z"
+      fill={on}
+      stroke="var(--exec-icon-outline, #136b34)"
+      strokeWidth={1}
+    />
+  );
 
   switch (mode) {
     case "caret":
