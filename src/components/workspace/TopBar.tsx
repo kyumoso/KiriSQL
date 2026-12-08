@@ -146,7 +146,7 @@ export function TopBar(p: Props) {
               </button>
               <div className="popup-sep" />
               <button className="popup-item" onClick={() => p.onExportSchemaDoc("er-html")}>
-                <span>ER図 HTML (.html) — 対話型</span>
+                <span>ER図 HTML (.html)</span>
               </button>
               <button className="popup-item" onClick={() => p.onExportSchemaDoc("er-xlsx")}>
                 <span>ER図 Excel (.xlsx) — マップ＋関連一覧</span>
