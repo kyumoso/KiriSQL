@@ -154,6 +154,7 @@ async fn execute_sql_batch(
     mode: String,
     stop_on_error: bool,
     rollback_on_error: Option<bool>,
+    max_rows: Option<u64>,
 ) -> Result<BatchExecutionResponse, String> {
     db::execute_sql_batch(
         &app,
@@ -166,6 +167,7 @@ async fn execute_sql_batch(
         &mode,
         stop_on_error,
         rollback_on_error.unwrap_or(false),
+        db::resolve_max_rows(max_rows),
     )
     .await
 }

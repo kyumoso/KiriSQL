@@ -1,5 +1,10 @@
 import type { RefObject } from "react";
 import {
+  formatResultRowLimit,
+  RESULT_ROW_LIMIT_CHOICES,
+  useResultRowLimit,
+} from "../../resultRowLimit";
+import {
   AlignLeft,
   ArrowLeftRight,
   CheckCircle2,
@@ -10,6 +15,7 @@ import {
   FolderOpen,
   GitCompare,
   Hash,
+  ListFilter,
   HelpCircle,
   IndentDecrease,
   IndentIncrease,
@@ -62,6 +68,7 @@ interface Props {
 /** SQLエディタ上のアイコンツールバー（実行ボタン・編集・トランザクション操作など） */
 export function QueryToolbar(p: Props) {
   const editor = () => p.editorRef.current;
+  const [rowLimit, setRowLimit] = useResultRowLimit();
   return (
     <div className="a5-query-icon-bar">
       <button className="icon-mini-btn" title="SQLファイルを開く (⌘O)" onClick={p.onOpenSql}>
@@ -210,6 +217,19 @@ export function QueryToolbar(p: Props) {
           TX 進行中
         </span>
       )}
+      <label
+        className="row-limit-picker"
+        title="SELECT 結果の取得上限（次の実行から反映）。上限なしは件数が多いとメモリを多く使います"
+      >
+        <ListFilter size={13} className="ico-slate" />
+        <select value={rowLimit} onChange={(e) => setRowLimit(Number(e.target.value))}>
+          {RESULT_ROW_LIMIT_CHOICES.map((n) => (
+            <option key={n} value={n}>
+              {formatResultRowLimit(n)}
+            </option>
+          ))}
+        </select>
+      </label>
       <span className="bar-sep" />
       <button className="icon-mini-btn" title="SQL自動整形 (F9)" onClick={p.onFormat}>
         <AlignLeft size={14} className="ico-blue" />

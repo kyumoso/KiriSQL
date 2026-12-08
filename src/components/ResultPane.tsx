@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,6 +18,11 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import {
+  formatResultRowLimit,
+  RESULT_ROW_LIMIT_CHOICES,
+  useResultRowLimit,
+} from "../resultRowLimit";
 import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
 import {
   DEFAULT_EXTRACTOR,
@@ -48,6 +53,11 @@ import type {
 } from "../types";
 
 type SelectionMode = "single" | "range" | "rows" | "columns" | "all";
+
+/** これより行数が多い結果は仮想スクロールで描画する */
+const VIRTUALIZE_THRESHOLD = 300;
+/** 仮想スクロール時に画面外の前後へ余分に描画する行数 */
+const ROW_OVERSCAN = 30;
 
 export interface BatchStatusMeta {
   totalStatements: number;
@@ -131,6 +141,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
+  const [rowLimit, setRowLimit] = useResultRowLimit();
   const [zoomEditor, setZoomEditor] = useState<{
     backingRow: number;
     c: number;
@@ -339,6 +350,56 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     }
     return out;
   }, [currentSheet, effectiveSearch, sortCol, sortAsc, insertedRows.length, rawRowCount, edits]);
+
+  // ---- 行の仮想スクロール ----
+  // 取得上限を大きくしても重くならないよう、行数が多いときは見えている範囲＋前後だけを描画する。
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const firstRowRef = useRef<HTMLTableRowElement | null>(null);
+  const [gridScrollTop, setGridScrollTop] = useState(0);
+  const [gridViewH, setGridViewH] = useState(600);
+  const [rowH, setRowH] = useState(22);
+  const [autoColMinW, setAutoColMinW] = useState<Record<number, number>>({});
+  const totalVisRows = visibleBackingRows.length;
+  const windowed = totalVisRows > VIRTUALIZE_THRESHOLD;
+  const winStart = windowed
+    ? Math.max(0, Math.floor(gridScrollTop / rowH) - ROW_OVERSCAN)
+    : 0;
+  const winEnd = windowed
+    ? Math.min(totalVisRows, Math.ceil((gridScrollTop + gridViewH) / rowH) + ROW_OVERSCAN)
+    : totalVisRows;
+
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setGridViewH(el.clientHeight));
+    ro.observe(el);
+    setGridViewH(el.clientHeight);
+    return () => ro.disconnect();
+  }, [currentSheet]);
+
+  // 結果が切り替わったら先頭へ戻し、列幅の自動計測をやり直す
+  useLayoutEffect(() => {
+    setGridScrollTop(0);
+    setAutoColMinW({});
+    if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0;
+  }, [currentSheet?.result]);
+
+  useLayoutEffect(() => {
+    const tr = firstRowRef.current;
+    if (tr) {
+      const h = tr.getBoundingClientRect().height;
+      if (h > 0 && Math.abs(h - rowH) > 0.5) setRowH(h);
+    }
+    // 描画範囲が変わるたびに列幅が伸び縮みしないよう、最初に描画したときの幅を最小幅として固定する
+    if (windowed && Object.keys(autoColMinW).length === 0 && gridScrollRef.current) {
+      const ths = gridScrollRef.current.querySelectorAll<HTMLTableCellElement>("thead th.sortable-th");
+      const next: Record<number, number> = {};
+      ths.forEach((th, i) => {
+        next[i] = th.getBoundingClientRect().width;
+      });
+      if (ths.length > 0) setAutoColMinW(next);
+    }
+  });
 
   const handleHeaderSortClick = (ci: number, shiftKey: boolean) => {
     if (!currentSheet) return;
@@ -1225,8 +1286,22 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       {currentSheet?.result.truncated && (
         <div className="truncated-notice-banner">
           <span>
-            取得上限（10,000件）に達したため表示を打ち切りました。全件取得する場合は WHERE / LIMIT 条件の追加、または SQLダンプをご利用ください。
+            取得上限（{rawRowCount.toLocaleString("ja-JP")}件）に達したため表示を打ち切りました。上限を変えて再実行するか、WHERE / LIMIT 条件の追加・SQLダンプをご利用ください。
           </span>
+          <label className="truncated-limit-select">
+            取得上限
+            <select
+              value={rowLimit}
+              onChange={(e) => setRowLimit(Number(e.target.value))}
+              title="次回の実行から反映されます（メニューからも変更できます）"
+            >
+              {RESULT_ROW_LIMIT_CHOICES.map((n) => (
+                <option key={n} value={n}>
+                  {formatResultRowLimit(n)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       )}
 
@@ -1279,6 +1354,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         {currentSheet ? (
           <div
             className="grid-scroll"
+            ref={gridScrollRef}
+            onScroll={(e) => {
+              if (windowed) setGridScrollTop(e.currentTarget.scrollTop);
+            }}
             tabIndex={0}
             onKeyDown={(e) => {
               if (editingCell) return;
@@ -1324,6 +1403,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                         style={
                           colWidths[ci]
                             ? { width: colWidths[ci], minWidth: colWidths[ci], maxWidth: colWidths[ci] }
+                            : windowed && autoColMinW[ci]
+                            ? { minWidth: autoColMinW[ci] }
                             : undefined
                         }
                         title="クリックでソート (昇順 / 降順 / 解除) · Shift+クリックで列選択 · 右端ドラッグで幅調整"
@@ -1386,7 +1467,14 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                     ))}
                   </tr>
                 ) : (
-                visibleBackingRows.slice(0, 2000).map((bRow, visIdx) => {
+                <>
+                {winStart > 0 && (
+                  <tr className="grid-spacer-row" aria-hidden style={{ height: winStart * rowH }}>
+                    <td colSpan={currentSheet.result.columns.length + 1} />
+                  </tr>
+                )}
+                {visibleBackingRows.slice(winStart, winEnd).map((bRow, i) => {
+                  const visIdx = winStart + i;
                   const isInserted = bRow >= rawRowCount;
                   const isDeleted = !isInserted && deletedRows.includes(bRow);
                   const isRowInRange =
@@ -1396,6 +1484,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                   return (
                     <tr
                       key={bRow}
+                      ref={i === 0 ? firstRowRef : undefined}
                       className={`${isInserted ? "row-inserted" : ""} ${
                         isDeleted ? "row-deleted" : ""
                       }`}
@@ -1569,7 +1658,18 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                       })}
                     </tr>
                   );
-                }))}
+                })}
+                {winEnd < totalVisRows && (
+                  <tr
+                    className="grid-spacer-row"
+                    aria-hidden
+                    style={{ height: (totalVisRows - winEnd) * rowH }}
+                  >
+                    <td colSpan={currentSheet.result.columns.length + 1} />
+                  </tr>
+                )}
+                </>
+                )}
               </tbody>
             </table>
           </div>

@@ -60,6 +60,16 @@ pub struct ActiveSession {
 
 pub const MAX_QUERY_RESULT_ROWS: usize = 10_000;
 
+/// 画面から渡された取得上限を実際の上限に変換する。
+/// 未指定なら既定の 10,000 件、0 なら上限なし（None）。
+pub fn resolve_max_rows(requested: Option<u64>) -> Option<usize> {
+    match requested {
+        None => Some(MAX_QUERY_RESULT_ROWS),
+        Some(0) => None,
+        Some(n) => Some(usize::try_from(n).unwrap_or(usize::MAX)),
+    }
+}
+
 /// TLS ハンドシェイク失敗時に「暗号化なし接続」へ自動で切り替えてよいかを判定する。
 /// - 接続設定「TLS に失敗したら暗号化なしで再接続する」がオフなら常に拒否
 /// - SSH トンネル経由なら経路が暗号化済みなので許可
@@ -2266,6 +2276,7 @@ pub async fn execute_sql_batch(
     mode: &str,
     stop_on_error: bool,
     rollback_on_error: bool,
+    max_rows: Option<usize>,
 ) -> Result<BatchExecutionResponse, String> {
     let arc = state
         .sessions
@@ -2389,7 +2400,7 @@ pub async fn execute_sql_batch(
             })
         } else if let Some(ref m_arc) = pinned_mysql {
             let mut guard = m_arc.lock().await;
-            let fut = run_pinned_mysql_statement(&mut guard, &span.statement, Some(MAX_QUERY_RESULT_ROWS), is_read_only);
+            let fut = run_pinned_mysql_statement(&mut guard, &span.statement, max_rows, is_read_only);
             tokio::select! {
                 r = fut => {
                     in_transaction = guard.in_transaction;
@@ -2401,7 +2412,7 @@ pub async fn execute_sql_batch(
             }
         } else if let Some(ref p_arc) = pinned_pg {
             let mut guard = p_arc.lock().await;
-            let fut = run_pinned_pg_statement(&mut guard, &span.statement, Some(MAX_QUERY_RESULT_ROWS), is_read_only);
+            let fut = run_pinned_pg_statement(&mut guard, &span.statement, max_rows, is_read_only);
             tokio::select! {
                 r = fut => {
                     in_transaction = guard.in_transaction;
@@ -2416,7 +2427,7 @@ pub async fn execute_sql_batch(
             let r = match &sess.driver {
                 DriverHandle::Sqlite(ref m) => match m.lock() {
                     Ok(g) => {
-                        let qr = execute_single_sqlite(&g, &span.statement, Some(MAX_QUERY_RESULT_ROWS));
+                        let qr = execute_single_sqlite(&g, &span.statement, max_rows);
                         in_transaction = !g.is_autocommit();
                         qr
                     }
@@ -3531,5 +3542,17 @@ mod tls_fallback_tests {
     fn setting_off_wins_over_ssh_tunnel() {
         let p = profile(r#"{"id":"a","name":"p","engine":"mysql","environment":"dev","allowTlsFallback":false,"useSshTunnel":true}"#);
         assert!(ensure_tls_fallback_allowed(&p, "MySQL", "tls").is_err());
+    }
+}
+
+#[cfg(test)]
+mod max_rows_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_max_rows_defaults_and_unlimited() {
+        assert_eq!(resolve_max_rows(None), Some(MAX_QUERY_RESULT_ROWS));
+        assert_eq!(resolve_max_rows(Some(0)), None);
+        assert_eq!(resolve_max_rows(Some(100_000)), Some(100_000));
     }
 }
