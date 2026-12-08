@@ -14,7 +14,6 @@ import {
   IndentDecrease,
   IndentIncrease,
   Network,
-  Play,
   Redo2,
   RotateCcw,
   Save,
@@ -80,8 +79,7 @@ export function QueryToolbar(p: Props) {
           title={p.isExecuting ? "実行中..." : `SQL実行: ${EXEC_MODE_LABEL[p.execMode]} (⌘Return / F5)`}
           aria-label={`SQL実行: ${EXEC_MODE_LABEL[p.execMode]}`}
         >
-          <Play size={11} className="ico-green" fill="#28b45c" />
-          <ExecModeIcon mode={p.execMode} size={15} />
+          <ExecModeIcon mode={p.execMode} size={16} />
         </button>
         <button
           className="split-run-drop"
