@@ -19,6 +19,7 @@
         "height": 840,
         "minWidth": 960,
         "minHeight": 580,
+        "center": true,
         "resizable": true
       }
     ],
