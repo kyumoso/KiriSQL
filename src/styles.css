@@ -769,6 +769,24 @@ body,
   cursor: default;
 }
 
+/* 実行中は薄くせず、回転する印で「動いている」ことを示す */
+.split-run-main.running:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+.exec-running-spin {
+  flex-shrink: 0;
+  color: #28a056;
+  animation: exec-running-spin 0.9s linear infinite;
+}
+
+@keyframes exec-running-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .exec-mode-icon {
   flex-shrink: 0;
   color: var(--text-primary);

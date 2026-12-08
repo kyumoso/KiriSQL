@@ -16,6 +16,7 @@ import {
   GitCompare,
   Hash,
   ListFilter,
+  Loader2,
   HelpCircle,
   IndentDecrease,
   IndentIncrease,
@@ -80,13 +81,18 @@ export function QueryToolbar(p: Props) {
       <span className="bar-sep" />
       <div className="split-run-wrap">
         <button
-          className="split-run-main"
+          className={`split-run-main${p.isExecuting ? " running" : ""}`}
           disabled={p.isExecuting}
           onClick={p.onExecute}
           title={p.isExecuting ? "実行中..." : `SQL実行: ${EXEC_MODE_LABEL[p.execMode]} (⌘Return / F5)`}
           aria-label={`SQL実行: ${EXEC_MODE_LABEL[p.execMode]}`}
         >
-          <ExecModeIcon mode={p.execMode} size={16} />
+          {p.isExecuting ? (
+            // 実行中はモードアイコンを回転する印に替える（文字ラベルが無くても実行中と分かるように）
+            <Loader2 size={16} className="exec-running-spin" aria-hidden />
+          ) : (
+            <ExecModeIcon mode={p.execMode} size={16} />
+          )}
         </button>
         <button
           className="split-run-drop"

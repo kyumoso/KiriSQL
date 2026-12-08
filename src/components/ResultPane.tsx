@@ -377,6 +377,12 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     return () => ro.disconnect();
   }, [currentSheet]);
 
+  // 絞り込みなどで仮想スクロールに切り替わったときは、実際のスクロール位置から描画範囲を取り直す
+  // （仮想スクロールでない間はスクロール位置を追っていないため、古い位置のままだと行が空白に見える）
+  useLayoutEffect(() => {
+    if (windowed && gridScrollRef.current) setGridScrollTop(gridScrollRef.current.scrollTop);
+  }, [windowed, totalVisRows]);
+
   // 結果が切り替わったら先頭へ戻し、列幅の自動計測をやり直す
   useLayoutEffect(() => {
     setGridScrollTop(0);
