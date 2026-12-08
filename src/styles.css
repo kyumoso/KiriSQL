@@ -4625,20 +4625,21 @@ label.share-row:hover {
   }
 }
 
-/* エディタツールバー: 編集系(⌘Z/⌘X/⌘C/⌘V で代替可) → インデント系 → ROLLBACK表記短縮 の順に畳む */
-@container (max-width: 680px) {
+/* エディタツールバー: 編集系(⌘Z/⌘X/⌘C/⌘V で代替可) → インデント系 → ROLLBACK表記短縮 の順に畳む
+ * （境界値は取得上限の選択欄 約100px 分を含む） */
+@container (max-width: 785px) {
   .a5-query-icon-bar .qtb-edit {
     display: none;
   }
 }
 
-@container (max-width: 550px) {
+@container (max-width: 655px) {
   .a5-query-icon-bar .qtb-indent {
     display: none;
   }
 }
 
-@container (max-width: 475px) {
+@container (max-width: 580px) {
   .tx-auto-rb-toggle .rb-full {
     display: none;
   }
