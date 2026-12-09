@@ -1559,6 +1559,24 @@ body,
   color: var(--text-primary);
 }
 
+.form-row .pwd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.form-row select.pwd-source {
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10.5px;
+}
+
+.form-row input.op-ref-input {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+}
+
 .form-row .form-hint {
   font-size: 10.5px;
   line-height: 1.45;

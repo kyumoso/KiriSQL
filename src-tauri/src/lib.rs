@@ -2,6 +2,7 @@ mod db;
 mod export;
 mod main_geometry;
 mod models;
+mod onepassword;
 mod share;
 mod sql_utils;
 mod ssh;
@@ -77,11 +78,13 @@ async fn connect_database(
     state: State<'_, AppState>,
     profile: ConnectionProfile,
 ) -> Result<SchemaSnapshot, String> {
+    let profile = onepassword::resolve_profile_password(profile).await?;
     db::connect_profile(&state, profile).await
 }
 
 #[tauri::command]
 async fn test_connection(profile: ConnectionProfile) -> Result<String, String> {
+    let profile = onepassword::resolve_profile_password(profile).await?;
     db::test_connection(profile).await
 }
 

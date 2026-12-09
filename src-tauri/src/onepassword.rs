@@ -1,0 +1,227 @@
+//! 1Password 連携。
+//!
+//! 接続設定に 1Password のシークレット参照（`op://保管庫/アイテム/フィールド`）を持たせ、
+//! 接続のたびに 1Password CLI (`op read`) でパスワードを読み出す。
+//! 読み出したパスワードは KiriSQL のファイルやキーチェーンには保存しない。
+//!
+//! 公式 SDK は Go / JavaScript / Python 向けのみで Rust 版がないため CLI を使う。
+//! 1Password アプリの「設定 → 開発者 → 1Password CLI と連携」を有効にしておけば、
+//! 初回は Touch ID / Windows Hello などの承認ダイアログが出て、その後はしばらく承認不要になる。
+
+use crate::models::ConnectionProfile;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+/// 承認ダイアログで利用者が操作するのを待つ上限
+const OP_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_REF_CHARS: usize = 1024;
+
+/// 参照の書式チェック。`op://` で始まり、引数として安全に渡せるものだけ受け付ける。
+pub fn validate_reference(reference: &str) -> Result<&str, String> {
+    let r = reference.trim();
+    if !r.starts_with("op://") {
+        return Err("1Password の参照は op://保管庫/アイテム/フィールド の形式で入力してください。".to_string());
+    }
+    if r.chars().count() > MAX_REF_CHARS || r.chars().any(|c| c.is_control()) {
+        return Err("1Password の参照に使えない文字が含まれています。".to_string());
+    }
+    // op://vault/item/field 以上の区切りがあること
+    let path = &r["op://".len()..];
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() < 3 || parts.iter().any(|p| p.trim().is_empty()) {
+        return Err("1Password の参照は op://保管庫/アイテム/フィールド の形式で入力してください。".to_string());
+    }
+    Ok(r)
+}
+
+/// OS ごとに op 実行ファイルを探す。GUI アプリは PATH が最小限なので、よくある導入先を先に見る。
+fn resolve_op_program() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin/op"));
+        candidates.push(PathBuf::from("/usr/local/bin/op"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(PathBuf::from("/usr/bin/op"));
+        candidates.push(PathBuf::from("/usr/local/bin/op"));
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join(".local/bin/op"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            candidates.push(local.join("Microsoft").join("WinGet").join("Links").join("op.exe"));
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("1Password CLI").join("op.exe"));
+        }
+    }
+    for c in candidates {
+        if c.is_file() {
+            return c;
+        }
+    }
+    #[cfg(windows)]
+    {
+        PathBuf::from("op.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("op")
+    }
+}
+
+const NOT_FOUND_MSG: &str = "1Password CLI (op) が見つかりません。1Password CLI をインストールし、1Password アプリの「設定 → 開発者 → 1Password CLI と連携」をオンにしてください。";
+
+/// `op read` で参照先の値を読み出す。
+pub async fn read_secret(reference: &str) -> Result<String, String> {
+    let r = validate_reference(reference)?;
+    let mut cmd = tokio::process::Command::new(resolve_op_program());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.arg("read")
+        .arg("--no-newline")
+        .arg("--")
+        .arg(r)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(NOT_FOUND_MSG.to_string()),
+        Err(e) => return Err(format!("1Password CLI の起動に失敗しました: {e}")),
+    };
+    let out = match tokio::time::timeout(OP_TIMEOUT, child.wait_with_output()).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Err(format!("1Password CLI の実行に失敗しました: {e}")),
+        Err(_) => {
+            return Err("1Password の承認待ちがタイムアウトしました。1Password アプリで承認してからもう一度接続してください。".to_string())
+        }
+    };
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(describe_op_error(stderr.trim()));
+    }
+    let value = String::from_utf8(out.stdout)
+        .map_err(|_| "1Password から読み出した値が UTF-8 の文字列ではありません。".to_string())?;
+    // --no-newline に対応していない古い op でも末尾の改行だけは落とす
+    let value = value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string();
+    if value.is_empty() {
+        return Err("1Password の参照先の値が空です。参照するフィールドを確認してください。".to_string());
+    }
+    Ok(value)
+}
+
+/// op のエラー出力を利用者向けの文に直す（パスワード自体は含まれない）
+fn describe_op_error(stderr: &str) -> String {
+    let lower = stderr.to_lowercase();
+    let hint = if lower.contains("not currently signed in")
+        || lower.contains("no accounts configured")
+        || lower.contains("account is not signed in")
+    {
+        "1Password にサインインしていません。1Password アプリを開いてロックを解除し、「設定 → 開発者 → 1Password CLI と連携」がオンか確認してください。"
+    } else if lower.contains("authorization prompt dismissed")
+        || lower.contains("authorization denied")
+        || lower.contains("authorization timeout")
+    {
+        "1Password での承認がキャンセルされました。"
+    } else if lower.contains("isn't a vault") || lower.contains("vault") && lower.contains("not found") {
+        "1Password の保管庫が見つかりません。参照の保管庫名を確認してください。"
+    } else if lower.contains("isn't an item") || lower.contains("item") && lower.contains("not found") {
+        "1Password のアイテムが見つかりません。参照のアイテム名を確認してください。"
+    } else if lower.contains("field") || lower.contains("section") {
+        "1Password のフィールドが見つかりません。参照のフィールド名を確認してください。"
+    } else {
+        "1Password からパスワードを読み出せませんでした。"
+    };
+    let detail: String = stderr.chars().take(400).collect();
+    if detail.is_empty() {
+        hint.to_string()
+    } else {
+        format!("{hint}\n(op: {detail})")
+    }
+}
+
+/// 接続設定に 1Password の参照があれば、パスワードを読み出して差し込む。
+pub async fn resolve_profile_password(mut profile: ConnectionProfile) -> Result<ConnectionProfile, String> {
+    if profile.one_password_ref.trim().is_empty() {
+        return Ok(profile);
+    }
+    profile.password = read_secret(&profile.one_password_ref).await?;
+    Ok(profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_reference_format() {
+        assert_eq!(validate_reference(" op://Dev/MySQL/password ").unwrap(), "op://Dev/MySQL/password");
+        assert!(validate_reference("op://Dev/My Item/section/password").is_ok());
+        assert!(validate_reference("Dev/MySQL/password").is_err());
+        assert!(validate_reference("op://Dev/MySQL").is_err());
+        assert!(validate_reference("op://Dev//password").is_err());
+        assert!(validate_reference("op://Dev/MySQL/pass\nword").is_err());
+        assert!(validate_reference("-op://Dev/MySQL/password").is_err());
+    }
+
+    #[test]
+    fn op_errors_get_a_hint() {
+        assert!(describe_op_error("[ERROR] 2026/12/09 isn't an item in the \"Dev\" vault").contains("アイテム"));
+        assert!(describe_op_error("[ERROR] account is not signed in").contains("サインイン"));
+        assert_eq!(describe_op_error(""), "1Password からパスワードを読み出せませんでした。");
+    }
+
+    #[tokio::test]
+    async fn profile_without_reference_is_untouched() {
+        let p: ConnectionProfile = serde_json::from_str(
+            r#"{"id":"t","name":"t","engine":"mysql","password":"pw"}"#,
+        )
+        .unwrap();
+        let p = resolve_profile_password(p).await.unwrap();
+        assert_eq!(p.password, "pw");
+        assert_eq!(p.one_password_ref, "");
+    }
+
+    /// 偽の op を PATH に置いて、引数と出力の扱いを確かめる（Unix のみ）
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_secret_through_op_cli() {
+        if resolve_op_program() != PathBuf::from("op") {
+            eprintln!("実物の op が入っているためスキップ");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kirisql-op-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("op");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n[ \"$1\" = read ] && [ \"$2\" = --no-newline ] && [ \"$3\" = -- ] || exit 9\n\
+             case \"$4\" in op://Dev/DB/password) printf 's3cr\"et pw';; *) echo \"[ERROR] isn't an item\" >&2; exit 1;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![dir.clone()];
+        paths.extend(std::env::split_paths(&old_path));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+
+        assert_eq!(read_secret("op://Dev/DB/password").await.unwrap(), "s3cr\"et pw");
+        let err = read_secret("op://Dev/Nope/password").await.unwrap_err();
+        assert!(err.contains("アイテムが見つかりません"), "{err}");
+
+        std::env::set_var("PATH", old_path);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

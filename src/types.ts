@@ -27,6 +27,8 @@ export interface ConnectionProfile {
   tlsMode?: TlsMode;
   /** 証明書の検証に使う CA 証明書ファイル (PEM)。空なら OS が信頼する認証局を使う */
   tlsCaFile?: string;
+  /** 1Password のシークレット参照 (op://保管庫/アイテム/フィールド)。空でなければ接続時に 1Password CLI で読み出す */
+  onePasswordRef?: string;
 }
 
 /** noVerify: 暗号化のみ（証明書は検証しない） / verify: 証明書の認証局とホスト名を検証する */

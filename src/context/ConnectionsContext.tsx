@@ -90,7 +90,9 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
       let effectiveProfile = profile;
       // パスワード入力ダイアログで「保存する」が選ばれた（接続に成功したら保存する）
       let savePasswordAfterConnect = false;
-      if (profile.engine !== "sqlite" && !profile.savePassword) {
+      // 1Password の参照がある接続はバックエンドが接続時に読み出すので入力を求めない
+      const usesOnePassword = !!profile.onePasswordRef?.trim();
+      if (profile.engine !== "sqlite" && !profile.savePassword && !usesOnePassword) {
         const cached = sessionPasswordsRef.current[profile.id];
         if (profile.password) {
           sessionPasswordsRef.current[profile.id] = profile.password;
