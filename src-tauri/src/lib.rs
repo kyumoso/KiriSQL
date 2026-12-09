@@ -1,5 +1,6 @@
 mod db;
 mod export;
+mod main_geometry;
 mod models;
 mod share;
 mod sql_utils;
@@ -495,6 +496,59 @@ fn reveal_main_window(app: &AppHandle) {
     }
 }
 
+/// アップデートのインストール直前に呼ぶ。Windows はインストーラーがアプリを終了させ、
+/// macOS は再起動が通常の終了処理を通らないため、ここでウィンドウ位置を保存しておく。
+#[tauri::command]
+fn save_window_state_now(app: AppHandle) {
+    use tauri::Manager;
+    if cfg!(target_os = "macos") {
+        if let Some(win) = app.get_webview_window("main") {
+            main_geometry::save(&win);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_window_state::AppHandleExt;
+        let _ = app.save_window_state(
+            tauri_plugin_window_state::StateFlags::all()
+                - tauri_plugin_window_state::StateFlags::VISIBLE,
+        );
+    }
+}
+
+/// アップデート後の再起動。tauri の標準の再起動は macOS で `open -n -g`（裏で起動）を使うため、
+/// 新しいウィンドウが最前面に来ない。macOS では `open -n` で前面に起動し直す。
+#[tauri::command]
+fn relaunch_app(app: AppHandle) {
+    save_window_state_now(app.clone());
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = std::env::current_exe().ok().and_then(|exe| {
+            let macos_dir = exe.parent()?;
+            let contents = macos_dir.parent()?;
+            let bundle = contents.parent()?;
+            (macos_dir.ends_with("MacOS") && contents.ends_with("Contents"))
+                .then(|| bundle.to_path_buf())
+        });
+        if let Some(bundle) = bundle {
+            let launched = std::process::Command::new("/usr/bin/open")
+                .arg("-n")
+                .arg(&bundle)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if launched {
+                app.exit(0);
+                return;
+            }
+        }
+    }
+    app.request_restart();
+}
+
 /// フロントの初回描画が終わったら呼ばれ、スプラッシュを閉じてメインウィンドウを出す。
 #[tauri::command]
 fn app_ready(app: AppHandle) {
@@ -577,21 +631,24 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::Emitter;
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        // メインウィンドウの位置・サイズを覚えておき、次回も同じモニターに出す。
-        // 表示状態は復元しない（スプラッシュの後で app_ready が出すため）。
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::VISIBLE,
-                )
-                .with_denylist(&["splash"])
-                .build(),
-        )
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    // メインウィンドウの位置・サイズを覚えておき、次回も同じモニターに出す。
+    // macOS は倍率の違うモニターをまたぐと plugin の復元がずれるので独自に論理座標で保存する（main_geometry）。
+    // 表示状態は復元しない（スプラッシュの後で app_ready が出すため）。
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(
+        tauri_plugin_window_state::Builder::new()
+            .with_state_flags(
+                tauri_plugin_window_state::StateFlags::all()
+                    - tauri_plugin_window_state::StateFlags::VISIBLE,
+            )
+            .with_denylist(&["splash"])
+            .build(),
+    );
+    builder
         .manage(AppState::new())
         .manage(share::PendingOpenFiles::default())
         .setup(|app| {
@@ -601,6 +658,9 @@ pub fn run() {
             // Windows / Linux ではファイルをダブルクリックするとパスが起動引数で渡される
             app.state::<share::PendingOpenFiles>()
                 .push_all(std::env::args().skip(1));
+            if cfg!(target_os = "macos") {
+                main_geometry::restore_and_track(app.handle());
+            }
             open_splash_window(app.handle());
             Ok(())
         })
@@ -647,6 +707,8 @@ pub fn run() {
             take_pending_open_files,
             open_help_html,
             app_ready,
+            save_window_state_now,
+            relaunch_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KiriSQL Tauri application")
