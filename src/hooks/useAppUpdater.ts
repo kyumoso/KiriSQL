@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { useSetStatus } from "../context/StatusContext";
 import { describeUpdateError } from "../updateError";
@@ -56,6 +56,8 @@ export function useAppUpdater() {
     let total = 0;
     setDialog({ kind: "downloading", version, percent: null });
     try {
+      // Windows はインストール中にアプリが終了するので、先にウィンドウ位置を保存しておく
+      await invoke("save_window_state_now").catch(() => undefined);
       await update.downloadAndInstall((event) => {
         if (event.event === "Started") {
           total = event.data.contentLength ?? 0;
@@ -69,7 +71,8 @@ export function useAppUpdater() {
           setDialog({ kind: "downloading", version, percent: 100 });
         }
       });
-      await relaunch();
+      // 標準の relaunch は macOS で裏に起動して最前面に来ないため、独自コマンドで再起動する
+      await invoke("relaunch_app");
     } catch (e) {
       console.warn("[updater] update install failed:", e);
       setDialog({ kind: "error", message: describeUpdateError(e) });

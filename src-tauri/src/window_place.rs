@@ -23,6 +23,29 @@ pub struct Screen {
     pub scale: f64,
 }
 
+/// 位置とサイズ（単位は呼び出し側で揃える）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// ウィンドウのタイトルバー付近（上端から 40pt・幅の中央部分）がどれかのモニターに
+/// 十分見えているか。外したモニターの座標に戻して、掴めないウィンドウにしないため。
+pub fn is_visible_on_any(screens: &[Rect], win: Rect) -> bool {
+    let bar_top = win.y;
+    let bar_bottom = win.y + win.height.min(40.0);
+    screens.iter().any(|s| {
+        let left = win.x.max(s.x);
+        let right = (win.x + win.width).min(s.x + s.width);
+        let top = bar_top.max(s.y);
+        let bottom = bar_bottom.min(s.y + s.height);
+        right - left >= 80.0_f64.min(win.width) && bottom - top >= 10.0_f64.min(win.height)
+    })
+}
+
 /// `window_center` はウィンドウ中心の物理座標、`window_scale` はそのウィンドウの倍率。
 /// `logical_desktop` が true（macOS）のときは、全モニター共通の論理座標で比較して論理座標を返す。
 /// false（Windows / Linux）のときは物理座標のまま比較して物理座標を返す。
@@ -256,5 +279,21 @@ mod tests {
             centered_on_window_screen(&[], Point { x: 0.0, y: 0.0 }, 1.0, SPLASH, true),
             None
         );
+    }
+
+    #[test]
+    fn visible_check() {
+        let screens = [
+            Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 },
+            Rect { x: 1512.0, y: 0.0, width: 2560.0, height: 1440.0 },
+        ];
+        // 外部モニター上
+        assert!(is_visible_on_any(&screens, Rect { x: 2000.0, y: 100.0, width: 1360.0, height: 840.0 }));
+        // 外部モニターを外した後の座標
+        assert!(!is_visible_on_any(&screens[..1], Rect { x: 2000.0, y: 100.0, width: 1360.0, height: 840.0 }));
+        // 端に少しだけかかっている（タイトルバーが 80pt 未満しか見えない）
+        assert!(!is_visible_on_any(&screens[..1], Rect { x: 1450.0, y: 100.0, width: 1360.0, height: 840.0 }));
+        // タイトルバーが画面の上に出ている
+        assert!(!is_visible_on_any(&screens, Rect { x: 100.0, y: -200.0, width: 1360.0, height: 100.0 }));
     }
 }
