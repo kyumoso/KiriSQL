@@ -14,7 +14,6 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import type { ThemeMode } from "../../hooks/useThemeMode";
 
 export type SchemaDocFormat = "xlsx" | "md" | "html" | "er-html" | "er-xlsx";
 
@@ -23,7 +22,6 @@ interface Props {
   hasSession: boolean;
   hasConnectedProfiles: boolean;
   isReadOnly: boolean;
-  themeMode: ThemeMode;
   docMenuOpen: boolean;
   moreMenuOpen: boolean;
   onToggleDocMenu: () => void;
@@ -46,19 +44,12 @@ interface Props {
   onOpenCompare: () => void;
   onOpenDump: () => void;
   onOpenCsv: () => void;
-  onChangeTheme: (mode: ThemeMode) => void;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onCheckUpdates: () => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
 }
-
-const THEME_ITEMS: [ThemeMode, string][] = [
-  ["system", "外観: OS設定に合わせる"],
-  ["light", "外観: ライトモード"],
-  ["dark", "外観: ダークモード"],
-];
 
 /** 画面最上部のツールバー（左: よく使う操作 / 右: 出力系とメニュー） */
 export function TopBar(p: Props) {
@@ -197,18 +188,6 @@ export function TopBar(p: Props) {
                 <span>CSV / TSV ⇔ INSERT 文 変換...</span><span className="popup-hint">⌥⌘I</span>
               </button>
               <div className="popup-sep" />
-              {THEME_ITEMS.map(([mode, label]) => (
-                <button
-                  key={mode}
-                  className={`popup-item ${p.themeMode === mode ? "selected" : ""}`}
-                  onClick={menuItem(() => p.onChangeTheme(mode))}
-                >
-                  <span className="popup-item-label">
-                    <span className="popup-check">{p.themeMode === mode ? "✓" : ""}</span>
-                    {label}
-                  </span>
-                </button>
-              ))}
               <button className="popup-item" onClick={menuItem(p.onToggleSidebar)}>
                 <span>データベースツリーの表示切替</span><span className="popup-hint">F12</span>
               </button>

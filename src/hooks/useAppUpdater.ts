@@ -23,10 +23,13 @@ async function safeGetVersion(): Promise<string | null> {
 
 /**
  * アプリのアップデート確認。
- * 起動 3.5 秒後に黙って確認し、新しいバージョンがあるときだけダイアログを出す。
- * 手動確認（メニュー）では「最新です」も含めて結果をダイアログで出す。
+ * 起動 3.5 秒後に黙って確認し、新しいバージョンがあるときだけダイアログを出す
+ * （設定画面で「起動時に確認する」をオフにしていれば確認しない）。
+ * 手動確認（メニュー・設定画面）では「最新です」も含めて結果をダイアログで出す。
+ *
+ * @param startupCheck 設定の読み込み前は null。読み込み後に true なら一度だけ確認する
  */
-export function useAppUpdater() {
+export function useAppUpdater(startupCheck: boolean | null) {
   const setStatus = useSetStatus();
   const [dialog, setDialog] = useState<UpdateDialogState | null>(null);
   const pendingUpdate = useRef<Update | null>(null);
@@ -88,12 +91,16 @@ export function useAppUpdater() {
     setDialog(null);
   }, [dialog, setStatus]);
 
+  const startupChecked = useRef(false);
   useEffect(() => {
+    if (startupCheck === null || startupChecked.current) return;
+    startupChecked.current = true;
+    if (!startupCheck) return;
     const timer = window.setTimeout(() => {
       void checkForUpdates(true);
     }, 3500);
     return () => window.clearTimeout(timer);
-  }, [checkForUpdates]);
+  }, [startupCheck, checkForUpdates]);
 
   return { checkForUpdates, updateDialog: dialog, installUpdate, closeUpdateDialog: closeDialog };
 }

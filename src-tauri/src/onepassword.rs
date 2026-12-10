@@ -30,32 +30,6 @@ pub struct OnePasswordSettings {
     pub cli_path: String,
 }
 
-/// アプリ全体の設定。項目が増えてもここに足す（未知の項目は読み飛ばす）
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct AppSettings {
-    #[serde(default)]
-    pub one_password: OnePasswordSettings,
-}
-
-fn settings_path() -> PathBuf {
-    crate::storage::config_dir().join("settings.json")
-}
-
-pub fn load_settings() -> AppSettings {
-    std::fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    let mut s = settings.clone();
-    s.one_password.cli_path = s.one_password.cli_path.trim().to_string();
-    let json = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
-    std::fs::write(settings_path(), json).map_err(|e| format!("設定の保存に失敗しました: {e}"))
-}
-
 /// 参照の書式チェック。`op://` で始まり、引数として安全に渡せるものだけ受け付ける。
 pub fn validate_reference(reference: &str) -> Result<&str, String> {
     let r = reference.trim();
@@ -78,7 +52,7 @@ pub fn validate_reference(reference: &str) -> Result<&str, String> {
 fn op_program(cli_path_override: Option<&str>) -> PathBuf {
     let configured = match cli_path_override {
         Some(p) => p.trim().to_string(),
-        None => load_settings().one_password.cli_path,
+        None => crate::settings::load_settings().one_password.cli_path,
     };
     let configured = configured.trim();
     if configured.is_empty() {
@@ -264,16 +238,6 @@ mod tests {
         assert!(validate_reference("op://Dev//password").is_err());
         assert!(validate_reference("op://Dev/MySQL/pass\nword").is_err());
         assert!(validate_reference("-op://Dev/MySQL/password").is_err());
-    }
-
-    #[test]
-    fn settings_default_and_roundtrip_json() {
-        let s: AppSettings = serde_json::from_str("{}").unwrap();
-        assert!(!s.one_password.enabled);
-        let s: AppSettings =
-            serde_json::from_str(r#"{"onePassword":{"enabled":true,"cliPath":"/x/op"},"future":1}"#).unwrap();
-        assert!(s.one_password.enabled);
-        assert_eq!(s.one_password.cli_path, "/x/op");
     }
 
     #[test]

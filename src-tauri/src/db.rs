@@ -2338,6 +2338,14 @@ async fn probe_pg_transaction_state(
     }
 }
 
+/// タイムアウトの待ち。None なら永遠に終わらない（select! の分岐を無効にするため）
+async fn sleep_or_forever(d: Option<Duration>) {
+    match d {
+        Some(d) => tokio::time::sleep(d).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
 pub async fn execute_sql_batch(
     app: &AppHandle,
     state: &AppState,
@@ -2350,6 +2358,7 @@ pub async fn execute_sql_batch(
     stop_on_error: bool,
     rollback_on_error: bool,
     max_rows: Option<usize>,
+    statement_timeout: Option<Duration>,
 ) -> Result<BatchExecutionResponse, String> {
     let arc = state
         .sessions
@@ -2417,6 +2426,7 @@ pub async fn execute_sql_batch(
     let mut auto_rolled_back = false;
     let mut aborted = false;
     let mut dropped_pinned_on_cancel = false;
+    let mut timed_out = false;
 
     // Acquire tab-pinned connection for MySQL / PostgreSQL so temporary tables, @vars, autocommit, and transactions persist across runs
     let pinned_mysql = if engine == DbEngine::Mysql {
@@ -2482,6 +2492,10 @@ pub async fn execute_sql_batch(
                 _ = cancel_sig.notify.notified() => {
                     None
                 }
+                _ = sleep_or_forever(statement_timeout) => {
+                    timed_out = true;
+                    None
+                }
             }
         } else if let Some(ref p_arc) = pinned_pg {
             let mut guard = p_arc.lock().await;
@@ -2492,6 +2506,10 @@ pub async fn execute_sql_batch(
                     Some(r)
                 }
                 _ = cancel_sig.notify.notified() => {
+                    None
+                }
+                _ = sleep_or_forever(statement_timeout) => {
+                    timed_out = true;
                     None
                 }
             }
@@ -2531,10 +2549,23 @@ pub async fn execute_sql_batch(
             }
             in_transaction = false;
             transaction_state = "closed".to_string();
+            let (log_reason, status_message) = if timed_out {
+                let secs = statement_timeout.map(|d| d.as_secs()).unwrap_or(0);
+                (
+                    format!("{secs} 秒のタイムアウトに達した"),
+                    format!("{secs} 秒経っても終わらなかったため待つのをやめ、タブ接続をリセットしました（設定画面のタイムアウト）。更新系SQLはサーバー側で最後まで実行されている場合があります"),
+                )
+            } else {
+                (
+                    "キャンセルされた".to_string(),
+                    "ユーザー操作により実行を中断しました（タブ接続をリセット済み）".to_string(),
+                )
+            };
             completed_logs.push(format!(
-                "[中断] #{} / {} 文目の実行中にキャンセルされたためタブ接続をリセットしました。\n",
+                "[中断] #{} / {} 文目の実行中に{}ためタブ接続をリセットしました。\n",
                 idx + 1,
-                total_count
+                total_count,
+                log_reason
             ));
             items.push(BatchStatementItem {
                 sql: span.statement.clone(),
@@ -2543,7 +2574,7 @@ pub async fn execute_sql_batch(
                     columns: Vec::new(),
                     rows: Vec::new(),
                     affected_rows: None,
-                    status_message: "ユーザー操作により実行を中断しました（タブ接続をリセット済み）".to_string(),
+                    status_message,
                     execution_time_ms: 0.0,
                     is_error: true,
                     truncated: false,

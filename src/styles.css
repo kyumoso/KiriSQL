@@ -4704,14 +4704,90 @@ label.share-row:hover {
 
 /* 環境設定ダイアログ */
 .settings-modal {
-  width: 560px;
+  width: 680px;
   max-width: calc(100vw - 40px);
 }
 
-.settings-body {
-  padding: 14px 18px 8px;
+.settings-layout {
+  display: flex;
+  min-height: 360px;
   max-height: 70vh;
+}
+
+.settings-nav {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+
+.settings-nav-item.active {
+  background: var(--accent, #2563eb);
+  color: #fff;
+}
+
+.settings-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px 18px 12px;
   overflow-y: auto;
+}
+
+.settings-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.settings-section input.settings-num {
+  width: 90px;
+}
+
+.settings-editor-preview,
+.settings-format-preview {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-sidebar);
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+.settings-format-preview {
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 .settings-section {
@@ -4819,4 +4895,8 @@ label.share-row:hover {
 .settings-steps ol {
   margin: 0;
   padding-left: 18px;
+}
+
+.settings-section .form-row.two-col {
+  flex-direction: row;
 }
