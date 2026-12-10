@@ -10,7 +10,8 @@ import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsCategory } from "./components/SettingsModal";
+import { ColorLabelsContext } from "./context/ColorLabelsContext";
 import { SqlBatchRunModal } from "./components/SqlBatchRunModal";
 import { SqlCompareModal } from "./components/SqlCompareModal";
 import { SqlDumpModal } from "./components/SqlDumpModal";
@@ -45,6 +46,8 @@ import { useThemeMode } from "./hooks/useThemeMode";
 import { useWorkspaceTabs } from "./hooks/useWorkspaceTabs";
 import {
   resolveProfileAccent,
+  syncProfileEnvironments,
+  type AppSettings,
   type ConnectionProfile,
   type HistoryEntry,
   type SchemaSnapshot,
@@ -84,6 +87,18 @@ const Workspace: React.FC = () => {
   } = useAppSettings();
   const { profiles, sessions, connectedProfiles, connectProfile, refreshSchema, toggleReadOnly, saveProfiles } =
     useConnections();
+
+  // 設定画面: 開く分類と、識別カラーの環境区分を変えたときの接続への反映
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | undefined>(undefined);
+  const openSettings = (category?: SettingsCategory) => {
+    setSettingsCategory(category);
+    modals.openModal("settings");
+  };
+  const saveSettingsAndSyncProfiles = async (next: AppSettings) => {
+    await saveAppSettings(next);
+    const synced = syncProfileEnvironments(profiles, next.colorLabels);
+    if (synced) await saveProfiles(synced);
+  };
   const tabs = useWorkspaceTabs();
   const { activeTab, updateActiveTab } = tabs;
   const tree = useSchemaTreeState();
@@ -257,12 +272,13 @@ const Workspace: React.FC = () => {
     theme_light: () => setThemeMode("light"),
     theme_dark: () => setThemeMode("dark"),
     check_updates: () => void checkForUpdates(false),
-    open_settings: () => modals.openModal("settings"),
+    open_settings: () => openSettings(),
   });
 
   const ctxMenu = popups.ctxMenu;
 
   return (
+    <ColorLabelsContext.Provider value={appSettings.colorLabels}>
     <div className="app-shell">
       <TopBar
         hasProfile={!!activeProfile}
@@ -296,7 +312,7 @@ const Workspace: React.FC = () => {
         onToggleSidebar={layout.toggleSidebar}
         onToggleInspector={() => tree.setInspectorVisible((v) => !v)}
         onCheckUpdates={() => void checkForUpdates(false)}
-        onOpenSettings={() => modals.openModal("settings")}
+        onOpenSettings={() => openSettings()}
         onOpenHelp={openHelp}
       />
 
@@ -536,7 +552,8 @@ const Workspace: React.FC = () => {
           onRequestImport={() => void sharing.pickImportFile()}
           onRequestExport={(list, selectedIds) => sharing.openExport({ profiles: list, selectedIds })}
           onePasswordEnabled={appSettings.onePassword.enabled}
-          onOpenSettings={() => modals.openModal("settings")}
+          onOpenSettings={() => openSettings("onePassword")}
+          onOpenColorSettings={() => openSettings("connections")}
         />
       )}
 
@@ -547,7 +564,8 @@ const Workspace: React.FC = () => {
           onChangeTheme={setThemeMode}
           onCheckUpdates={() => void checkForUpdates(false)}
           onePasswordProfileCount={profiles.filter((p) => p.onePasswordRef?.trim()).length}
-          onSave={saveAppSettings}
+          onSave={saveSettingsAndSyncProfiles}
+          initialCategory={settingsCategory}
           onClose={() => modals.closeModal("settings")}
         />
       )}
@@ -649,6 +667,7 @@ const Workspace: React.FC = () => {
 
       <WindowResizeEdges />
     </div>
+    </ColorLabelsContext.Provider>
   );
 };
 

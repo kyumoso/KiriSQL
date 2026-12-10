@@ -122,6 +122,51 @@ body,
   font-weight: 600;
 }
 
+/* 保護ロック: ロックを掛けると鍵が横に一回転（縦軸まわり）してからツルが下りて閉まる */
+.lock-toggle-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  transform-origin: 50% 50%;
+}
+
+.lock-toggle-icon svg {
+  overflow: visible;
+}
+
+.lock-toggle-icon .lock-shackle {
+  transition: transform 0.18s ease-out;
+}
+
+.lock-toggle-icon.unlocked .lock-shackle {
+  transform: translateY(-3.2px);
+}
+
+.lock-toggle-icon.spin {
+  animation: lock-spin 0.5s cubic-bezier(0.45, 0, 0.3, 1);
+}
+
+.lock-toggle-icon.spin .lock-shackle {
+  animation: lock-shackle-close 0.75s ease-out;
+}
+
+@keyframes lock-spin {
+  from { transform: perspective(60px) rotateY(0deg); }
+  to { transform: perspective(60px) rotateY(360deg); }
+}
+
+@keyframes lock-shackle-close {
+  0%, 62% { transform: translateY(-3.2px); }
+  80% { transform: translateY(0.6px); }
+  100% { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lock-toggle-icon.spin,
+  .lock-toggle-icon.spin .lock-shackle {
+    animation: none;
+  }
+}
+
 /* Workspace Split */
 .workspace-body {
   display: flex;
@@ -275,9 +320,36 @@ body,
   flex-shrink: 0;
 }
 
-.env-dev { background: #22965c; }
-.env-staging { background: #c98018; }
-.env-prod { background: #cf343c; }
+/* 接続設定の環境区分: ラベル色のボタンから 1 つ選ぶ */
+.env-picker {
+  display: flex;
+  gap: 6px;
+  height: 32px;
+  align-items: center;
+}
+
+.env-picker .env-badge {
+  flex: 1;
+  height: 26px;
+  border: none;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.28;
+  transition: opacity 0.12s, box-shadow 0.12s;
+}
+
+.env-picker .env-badge:hover {
+  opacity: 0.6;
+}
+
+.env-picker .env-badge.selected {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3.5px var(--env-ring);
+}
+
+.env-dev { background: #22965c; --env-ring: #22965c; }
+.env-staging { background: #c98018; --env-ring: #c98018; }
+.env-prod { background: #cf343c; --env-ring: #cf343c; }
 
 .tree-schemas {
   padding-left: 14px;
@@ -1584,10 +1656,61 @@ body,
   gap: 6px;
 }
 
-.form-row select.pwd-source {
+.form-row .pwd-source {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.form-row .pwd-source button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 18px;
-  padding: 0 4px;
+  padding: 0 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
   font-size: 10.5px;
+  cursor: pointer;
+}
+
+.form-row .pwd-source button + button {
+  border-left: 1px solid var(--border);
+}
+
+.form-row .pwd-source button.active {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.form-row .op-ref-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.form-row .op-ref-field .op-logo {
+  position: absolute;
+  left: 7px;
+  pointer-events: none;
+}
+
+.form-row .op-ref-field input.op-ref-input {
+  width: 100%;
+  padding-left: 27px;
+}
+
+/* 1Password 公式ロゴ: 公式カラー (Iron Ore / White) のみ使う */
+.op-logo {
+  fill: #303136;
+}
+
+[data-theme="dark"] .op-logo,
+.settings-nav-item.active .op-logo {
+  fill: #ffffff;
 }
 
 .form-row input.op-ref-input {
@@ -3098,13 +3221,6 @@ body,
   text-overflow: ellipsis;
   white-space: nowrap;
   padding-left: 28px;
-}
-
-.conn-color-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 
 .conn-seg-bar {
@@ -4794,6 +4910,34 @@ label.share-row:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.color-label-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.color-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.color-label-row .swatch-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.color-label-row .color-label-name {
+  width: 72px;
+}
+
+.color-label-row select {
+  width: 120px;
 }
 
 .settings-section-title {

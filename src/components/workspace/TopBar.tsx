@@ -7,13 +7,12 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
-  Lock,
-  LockOpen,
   Play,
   RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
+import { LockToggleIcon } from "./LockToggleIcon";
 
 export type SchemaDocFormat = "xlsx" | "md" | "html" | "er-html" | "er-xlsx";
 
@@ -97,7 +96,7 @@ export function TopBar(p: Props) {
           disabled={!p.hasProfile}
           onClick={p.onToggleReadOnly}
         >
-          {p.isReadOnly ? <Lock size={14} /> : <LockOpen size={14} />}
+          <LockToggleIcon locked={p.isReadOnly} />
           <span className="top-btn-label">保護ロック</span>
         </button>
         <button className="top-btn" title="ダミーデータ投入" disabled={!p.hasSession} onClick={p.onOpenDummy}>
