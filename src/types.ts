@@ -99,6 +99,12 @@ export interface QueryResult {
   truncated?: boolean;
 }
 
+/** EXPLAIN の結果。MySQL / PostgreSQL では JSON 形式の実行計画も付く（ツリー表示用） */
+export interface ExplainResult extends QueryResult {
+  planFormat?: "mysql" | "postgresql" | null;
+  planJson?: string | null;
+}
+
 export interface SqlErrorLocation {
   lineNumber: number;
   lineStart: number;
@@ -193,6 +199,18 @@ export interface DmlProgressEvent {
   totalCount: number;
   preview: string;
   done: boolean;
+}
+
+/** ユーザーが保存した「よく使うSQL」（config_dir/snippets.json） */
+export interface SqlSnippet {
+  id: string;
+  /** 一覧と補完に出る名前 */
+  name: string;
+  /** 補足メモ（任意） */
+  description: string;
+  sql: string;
+  /** 最終更新（UNIX ミリ秒） */
+  updatedAt: number;
 }
 
 export interface HistoryEntry {

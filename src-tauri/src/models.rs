@@ -181,6 +181,20 @@ pub struct QueryResult {
     pub truncated: bool,
 }
 
+/// EXPLAIN の結果。従来の表形式に加えて、MySQL / PostgreSQL では JSON 形式の実行計画も返す
+/// （フロントエンドでツリー表示に使う）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplainResult {
+    #[serde(flatten)]
+    pub result: QueryResult,
+    /// "mysql" | "postgresql"。JSON 計画が取れなかった場合は None
+    #[serde(default)]
+    pub plan_format: Option<String>,
+    #[serde(default)]
+    pub plan_json: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlErrorLocation {

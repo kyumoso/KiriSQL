@@ -13,6 +13,7 @@ import type {
   FileBatchExecutionResponse,
   FileBatchProgressEvent,
   HistoryEntry,
+  SqlSnippet,
   SchemaSnapshot,
   SqlFileEntry,
   SqlProgressEvent,
@@ -45,6 +46,8 @@ export const api = {
   checkOnePassword: (cliPath: string) =>
     invoke<OnePasswordCheck>("check_onepassword", { cliPath }),
   loadHistory: () => invoke<HistoryEntry[]>("load_history"),
+  loadSnippets: () => invoke<SqlSnippet[]>("load_snippets"),
+  saveSnippets: (snippets: SqlSnippet[]) => invoke<void>("save_snippets", { snippets }),
   connectDatabase: (profile: ConnectionProfile) =>
     invoke<SchemaSnapshot>("connect_database", { profile }),
   testConnection: (profile: ConnectionProfile) =>
@@ -96,7 +99,7 @@ export const api = {
   executeDmlBatch: (profileId: string, statements: string[], jobId?: string) =>
     invoke<number>("execute_dml_batch", { profileId, statements, jobId: jobId ?? null }),
   executeExplain: (profileId: string, sql: string) =>
-    invoke<import("./types").QueryResult>("execute_explain", { profileId, sql }),
+    invoke<import("./types").ExplainResult>("execute_explain", { profileId, sql }),
   /** 実行中のクエリ一覧（MySQL / PostgreSQL のみ） */
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
