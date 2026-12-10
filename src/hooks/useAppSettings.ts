@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { DEFAULT_COLOR_LABELS, normalizeColorLabels, type AppSettings } from "../types";
+import { DEFAULT_ENV_COLORS, normalizeEnvColors, type AppSettings } from "../types";
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onePassword: { enabled: false, cliPath: "" },
@@ -8,7 +8,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   format: { keywordCase: "upper", indentWidth: 2 },
   execution: { timeoutSecs: 0 },
   updates: { checkOnStartup: true },
-  colorLabels: DEFAULT_COLOR_LABELS,
+  envColors: DEFAULT_ENV_COLORS,
 };
 
 /** 読み込んだ設定の欠けた項目を既定値で補う（古い settings.json 対策） */
@@ -20,7 +20,7 @@ export function withDefaults(s: Partial<AppSettings> | null | undefined): AppSet
     format: { ...d.format, ...(s?.format ?? {}) },
     execution: { ...d.execution, ...(s?.execution ?? {}) },
     updates: { ...d.updates, ...(s?.updates ?? {}) },
-    colorLabels: normalizeColorLabels(s?.colorLabels),
+    envColors: normalizeEnvColors(s?.envColors),
   };
 }
 

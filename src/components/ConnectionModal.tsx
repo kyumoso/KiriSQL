@@ -3,17 +3,16 @@ import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Tr
 import { api } from "../api";
 import { OnePasswordIcon } from "./OnePasswordIcon";
 import { ProfileBadge } from "./ProfileBadge";
-import { useColorLabels } from "../context/ColorLabelsContext";
+import { useEnvColors } from "../context/EnvColorsContext";
 import {
   COLOR_KEYS,
   COLOR_NAMES,
   ENV_META,
   colorHex,
-  environmentForColor,
-  profileColorKey,
   resolveProfileAccent,
   type ConnectionProfile,
   type DbEngine,
+  type EnvTag,
   type TlsMode,
 } from "../types";
 
@@ -115,8 +114,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
   const active = list[activeIndex] ?? list[0];
-  const colorLabels = useColorLabels();
-  const activeColor = active ? profileColorKey(active) : null;
+  const envColors = useEnvColors();
   // 本番タグ（SSH トンネルなし）はバックエンド側で常に暗号化なし再接続を拒否するので、チェックを固定する
   const tlsMode = active?.tlsMode ?? "noVerify";
   const tlsVerifies = tlsMode !== "noVerify";
@@ -312,7 +310,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             </div>
             <div className="conn-list-items">
               {list.map((p, idx) => {
-                const accent = resolveProfileAccent(p);
+                const accent = resolveProfileAccent(p, envColors);
                 const endpoint =
                   p.engine === "sqlite"
                     ? p.sqlitePath || ":memory:"
@@ -444,6 +442,17 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <option value="sqlite">SQLite</option>
                     </select>
                   </div>
+                  <div>
+                    <label>環境区分</label>
+                    <select
+                      value={active.environment}
+                      onChange={(e) => updateActive({ environment: e.target.value as EnvTag })}
+                    >
+                      <option value="dev">開発</option>
+                      <option value="staging">検証</option>
+                      <option value="prod">本番</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="form-row">
@@ -457,32 +466,31 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                           className="link-btn"
                           style={{ fontSize: "inherit" }}
                           onClick={onOpenColorSettings}
-                          title="色ごとの環境区分（開発 / 検証 / 本番）は設定画面で決めます"
+                          title="「自動」で使う環境区分ごとの色は設定画面で決めます"
                         >
-                          色とラベルの設定...
+                          「自動」の色を設定...
                         </button>
                       </>
                     )}
                   </label>
                   <div className="color-swatch-row">
-                    {COLOR_KEYS.map((key) => {
-                      const isSel = activeColor === key;
-                      const env = colorLabels.find((l) => l.color === key)?.env;
+                    {(["", ...COLOR_KEYS] as const).map((key) => {
+                      const isSel = (active.colorTag || "") === key;
+                      const hex = key ? colorHex(key) : colorHex(envColors[active.environment]);
                       return (
                         <button
-                          key={key}
+                          key={key || "auto"}
                           type="button"
                           className={`color-swatch-btn ${isSel ? "selected" : ""}`}
-                          title={COLOR_NAMES[key]}
-                          onClick={() =>
-                            updateActive({
-                              colorTag: key,
-                              environment: environmentForColor(key, colorLabels, active.environment),
-                            })
+                          title={
+                            key
+                              ? COLOR_NAMES[key]
+                              : `環境区分の色（${ENV_META[active.environment].label} = ${COLOR_NAMES[envColors[active.environment]]}）`
                           }
+                          onClick={() => updateActive({ colorTag: key })}
                         >
-                          <span className="swatch-dot" style={{ backgroundColor: colorHex(key) }} />
-                          <span>{env ? ENV_META[env].label : COLOR_NAMES[key]}</span>
+                          <span className="swatch-dot" style={{ backgroundColor: hex }} />
+                          <span>{key ? COLOR_NAMES[key] : "自動"}</span>
                         </button>
                       );
                     })}

@@ -4,6 +4,7 @@ import type { SchemaTreeState } from "../../hooks/useSchemaTreeState";
 import type { TableContextMenuState } from "../../hooks/usePopupMenus";
 import { ENV_META, resolveProfileAccent, type ConnectionProfile, type TableMeta } from "../../types";
 import { ConnectionStatusPill, statusDotClass } from "../workspace/ConnectionStatusPill";
+import { useEnvColors } from "../../context/EnvColorsContext";
 
 export interface TreeNodeCallbacks {
   onConnect: (profile: ConnectionProfile) => void;
@@ -62,6 +63,7 @@ export function ConnectionTreeNode({
   onOpenContextMenu,
   onHoverTip,
 }: Props) {
+  const envColors = useEnvColors();
   const { sessions, connectingIds, refreshSchema, disconnectProfile, switchSchema } = useConnections();
   const { expandedNodes, toggleNode, favorites, recentTables, selectedTable } = tree;
 
@@ -134,7 +136,7 @@ export function ConnectionTreeNode({
           <Database
             size={13}
             style={{
-              color: resolveProfileAccent(prof),
+              color: resolveProfileAccent(prof, envColors),
               opacity: snap ? 1 : 0.48,
               flexShrink: 0,
             }}

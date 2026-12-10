@@ -243,13 +243,6 @@ const COLOR_TAG_MAP: Record<string, string> = {
   pink: "#e04f8a",
 };
 
-export function resolveProfileAccent(p: ConnectionProfile): string {
-  const tag = (p.colorTag || "").trim().toLowerCase();
-  if (tag.startsWith("#")) return tag;
-  if (COLOR_TAG_MAP[tag]) return COLOR_TAG_MAP[tag];
-  return COLOR_TAG_MAP[ENV_DEFAULT_COLOR[p.environment] ?? "blue"];
-}
-
 /** 識別カラーの並び（接続設定・設定画面の表示順） */
 export const COLOR_KEYS = ["green", "amber", "red", "blue", "purple", "teal", "pink"] as const;
 export type ColorKey = (typeof COLOR_KEYS)[number];
@@ -268,83 +261,32 @@ export function colorHex(key: ColorKey): string {
   return COLOR_TAG_MAP[key];
 }
 
-/** 識別カラーごとの環境区分（設定画面「識別カラー」で選ぶ）。どの色も開発 / 検証 / 本番のどれか */
-export interface ColorLabel {
-  color: ColorKey;
-  env: EnvTag;
+/** 識別カラー「自動」のときに使う、環境区分ごとの色（設定画面で変更できる） */
+export type EnvColors = Record<EnvTag, ColorKey>;
+
+export const DEFAULT_ENV_COLORS: EnvColors = { dev: "green", staging: "amber", prod: "red" };
+
+const ENV_TAGS: EnvTag[] = ["dev", "staging", "prod"];
+
+/** 保存済みの値を補い、知らない色は既定に戻す */
+export function normalizeEnvColors(v: Partial<Record<string, string>> | null | undefined): EnvColors {
+  const out = { ...DEFAULT_ENV_COLORS };
+  for (const env of ENV_TAGS) {
+    const c = v?.[env];
+    if (c && (COLOR_KEYS as readonly string[]).includes(c)) out[env] = c as ColorKey;
+  }
+  return out;
 }
 
-export const DEFAULT_COLOR_LABELS: ColorLabel[] = [
-  { color: "green", env: "dev" },
-  { color: "amber", env: "staging" },
-  { color: "red", env: "prod" },
-  { color: "blue", env: "dev" },
-  { color: "purple", env: "staging" },
-  { color: "teal", env: "dev" },
-  { color: "pink", env: "staging" },
-];
-
-const ENV_TAGS: readonly string[] = ["dev", "staging", "prod"];
-
-/** 保存済みの設定を、全色そろった既定の並びに合わせる */
-export function normalizeColorLabels(list: ColorLabel[] | null | undefined): ColorLabel[] {
-  return DEFAULT_COLOR_LABELS.map((d) => {
-    const hit = list?.find((x) => x.color === d.color);
-    if (!hit) return d;
-    return { color: d.color, env: ENV_TAGS.includes(hit.env) ? hit.env : d.env };
-  });
-}
-
-/** 旧データ（識別カラー「自動」）は環境区分から色を決める */
-const ENV_DEFAULT_COLOR: Record<EnvTag, ColorKey> = { dev: "green", staging: "amber", prod: "red" };
-
-/** 接続の識別カラー。任意の #rrggbb を指定している接続は null */
-export function profileColorKey(p: ConnectionProfile): ColorKey | null {
-  const tag = (p.colorTag || "").trim().toLowerCase();
-  if (!tag) return ENV_DEFAULT_COLOR[p.environment] ?? "green";
-  return (COLOR_KEYS as readonly string[]).includes(tag) ? (tag as ColorKey) : null;
-}
-
-/** 接続のラベル（識別カラーに割り当てた環境区分）。任意の #rrggbb を指定した接続は null */
-export function profileEnvLabel(
+/** 接続の色。識別カラーが「自動」なら環境区分の色を使う */
+export function resolveProfileAccent(
   p: ConnectionProfile,
-  labels: ColorLabel[]
-): { env: EnvTag; text: string; color: string } | null {
-  const key = profileColorKey(p);
-  if (!key) return null;
-  const env = labels.find((l) => l.color === key)?.env;
-  if (!env) return null;
-  return { env, text: ENV_META[env].label, color: colorHex(key) };
-}
-
-/**
- * 識別カラーに割り当てた環境区分から、接続の environment（本番の安全確認・TLS の判定に使う）を決める。
- */
-export function environmentForColor(
-  key: ColorKey | null,
-  labels: ColorLabel[],
-  current: EnvTag
-): EnvTag {
-  if (!key) return current;
-  return labels.find((l) => l.color === key)?.env ?? current;
-}
-
-/** ラベル設定が変わったとき、各接続の environment を合わせ直す。変化がなければ null */
-export function syncProfileEnvironments(
-  profiles: ConnectionProfile[],
-  labels: ColorLabel[]
-): ConnectionProfile[] | null {
-  let changed = false;
-  const next = profiles.map((p) => {
-    const key = profileColorKey(p);
-    if (!key) return p;
-    const env = environmentForColor(key, labels, p.environment);
-    if (env === p.environment) return p;
-    changed = true;
-    // 「自動」のままだと environment を変えると色も変わるので、今の色を固定してから変える
-    return { ...p, colorTag: key, environment: env };
-  });
-  return changed ? next : null;
+  envColors: EnvColors = DEFAULT_ENV_COLORS
+): string {
+  const tag = (p.colorTag || "").trim().toLowerCase();
+  if (tag.startsWith("#")) return tag;
+  if (COLOR_TAG_MAP[tag]) return COLOR_TAG_MAP[tag];
+  return COLOR_TAG_MAP[envColors[p.environment] ?? "blue"] ?? "#2563eb";
 }
 
 /** 環境設定画面の「1Password」欄 */
@@ -387,8 +329,8 @@ export interface AppSettings {
     /** 起動時に新しいバージョンを確認する */
     checkOnStartup: boolean;
   };
-  /** 識別カラーごとのラベル名と本番扱い */
-  colorLabels: ColorLabel[];
+  /** 識別カラー「自動」のときの、環境区分ごとの色 */
+  envColors: EnvColors;
 }
 
 /** 「連携を確認」の結果 */
