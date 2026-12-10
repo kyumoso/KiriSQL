@@ -301,7 +301,7 @@ async fn execute_explain(
     state: State<'_, AppState>,
     profile_id: String,
     sql: String,
-) -> Result<models::QueryResult, String> {
+) -> Result<models::ExplainResult, String> {
     db::execute_explain(&state, &profile_id, &sql).await
 }
 
