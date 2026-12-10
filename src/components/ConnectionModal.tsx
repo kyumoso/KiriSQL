@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { OnePasswordIcon } from "./OnePasswordIcon";
+import { EnvBadge } from "./EnvBadge";
 import {
   resolveProfileAccent,
   type ConnectionProfile,
   type DbEngine,
-  type EnvTag,
   type TlsMode,
 } from "../types";
 
@@ -366,13 +366,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <span className="conn-drag-handle" title="ドラッグで並び替え">
                         <GripVertical size={12} />
                       </span>
-                      <span className={`env-badge env-${p.environment}`}>
-                        {p.environment === "prod"
-                          ? "本番"
-                          : p.environment === "staging"
-                          ? "検証"
-                          : "開発"}
-                      </span>
+                      <EnvBadge environment={p.environment} />
                       <span className="conn-list-name">{p.name || "(無題)"}</span>
                     </div>
                     <div className="conn-item-sub">
@@ -448,19 +442,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <option value="sqlite">SQLite</option>
                     </select>
                   </div>
-                  <div>
-                    <label>環境区分</label>
-                    <select
-                      value={active.environment}
-                      onChange={(e) =>
-                        updateActive({ environment: e.target.value as EnvTag })
-                      }
-                    >
-                      <option value="dev">開発 (緑)</option>
-                      <option value="staging">検証 (橙)</option>
-                      <option value="prod">本番 (赤)</option>
-                    </select>
-                  </div>
                 </div>
 
                 <div className="form-row">
@@ -491,6 +472,16 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </div>
 
                 <div className="form-checks">
+                  <label title="本番では、更新・削除などの SQL を実行する前に確認を出し、TLS に失敗しても暗号化なしの接続へ切り替えません">
+                    <input
+                      type="checkbox"
+                      checked={active.environment === "prod"}
+                      onChange={(e) =>
+                        updateActive({ environment: e.target.checked ? "prod" : "dev" })
+                      }
+                    />
+                    本番環境として扱う（更新系 SQL の実行前に確認・TLS 失敗時も暗号化なしにしない）
+                  </label>
                   <label>
                     <input
                       type="checkbox"

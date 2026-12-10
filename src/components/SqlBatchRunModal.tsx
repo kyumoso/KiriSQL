@@ -10,13 +10,13 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import {
-  ENV_META,
   type ConnectionProfile,
   type FileBatchExecutionResponse,
   type FileBatchProgressEvent,
   type SchemaSnapshot,
   type SqlFileEntry,
 } from "../types";
+import { EnvBadge } from "./EnvBadge";
 
 interface SqlBatchRunModalProps {
   profile: ConnectionProfile;
@@ -265,9 +265,7 @@ export const SqlBatchRunModal: React.FC<SqlBatchRunModalProps> = ({
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <h3>フォルダ / 大容量 SQL 一括実行</h3>
-            <span className={`env-badge env-${profile.environment}`}>
-              {ENV_META[profile.environment].label}
-            </span>
+            <EnvBadge environment={profile.environment} />
             <span style={{ fontWeight: 600 }}>{profile.name}</span>
             {(session?.isReadOnly ?? profile.isReadOnly) && (
               <span className="tree-status-pill connected" style={{ borderColor: "var(--danger)", color: "var(--danger)", background: "rgba(226, 100, 92, 0.14)" }}>

@@ -1,7 +1,8 @@
 import { ChevronDown, Database, Plus } from "lucide-react";
 import { useConnections } from "../../context/ConnectionsContext";
-import { ENV_META, resolveProfileAccent, type ConnectionProfile, type SchemaSnapshot } from "../../types";
+import { resolveProfileAccent, type ConnectionProfile, type SchemaSnapshot } from "../../types";
 import { ConnectionStatusPill, engineLabel, statusDotClass } from "./ConnectionStatusPill";
+import { EnvBadge } from "../EnvBadge";
 
 interface Props {
   activeProfile: ConnectionProfile | null;
@@ -49,9 +50,7 @@ export function ConnectionComboBar({
             {activeProfile && <span className={statusDotClass(activeBusy, !!activeSession)} />}
           </span>
           {activeProfile && (
-            <span className={`env-badge env-${activeProfile.environment}`}>
-              {ENV_META[activeProfile.environment].label}
-            </span>
+            <EnvBadge environment={activeProfile.environment} />
           )}
           <span className="a5-conn-combo-title">
             {activeProfile
@@ -101,7 +100,7 @@ export function ConnectionComboBar({
                     />
                     <span className={statusDotClass(isBusy, isConn)} />
                   </span>
-                  <span className={`env-badge env-${p.environment}`}>{ENV_META[p.environment].label}</span>
+                  <EnvBadge environment={p.environment} />
                   <span>
                     {p.name}
                     {ro ? " [読取専用]" : ""}
