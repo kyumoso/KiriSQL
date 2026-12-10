@@ -127,6 +127,12 @@ export async function copyGridForExcel(params: {
     htmlRows.push(`<tr>${cells}</tr>`);
   }
 
+  // Mac の Excel は <!--StartFragment--> / <!--EndFragment--> の目印が無い HTML を簡易モードで読み、
+  // 文字色と太字しか反映しない (背景色・罫線・mso-number-format が落ちる)。Excel 自身のコピーと同じく
+  // table の内側に目印を置く。Windows は arboard が CF_HTML の目印を外側に付けるので二重にしない。
+  const needsFragmentMarkers = /Mac/i.test(navigator.userAgent);
+  const fragStart = needsFragmentMarkers ? "<!--StartFragment-->" : "";
+  const fragEnd = needsFragmentMarkers ? "<!--EndFragment-->" : "";
   const html = `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
 <head><meta charset="utf-8"><style>
@@ -138,7 +144,7 @@ td.kt { mso-number-format: "\\@"; }
 td.kd { text-align: right; }
 td.kn { color: #888888; font-style: italic; }
 </style></head>
-<body><table border="1" cellspacing="0" style="border-collapse:collapse;">${htmlRows.join("")}</table></body></html>`;
+<body><table border="1" cellspacing="0" style="border-collapse:collapse;">${fragStart}${htmlRows.join("")}${fragEnd}</table></body></html>`;
 
   // アプリ内では OS のクリップボードへ直接書く (WebKit の Clipboard API は HTML の <style> を落とすため)
   if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
