@@ -10,6 +10,7 @@ import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
+import { SettingsModal } from "./components/SettingsModal";
 import { SqlBatchRunModal } from "./components/SqlBatchRunModal";
 import { SqlCompareModal } from "./components/SqlCompareModal";
 import { SqlDumpModal } from "./components/SqlDumpModal";
@@ -37,6 +38,7 @@ import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useModals } from "./hooks/useModals";
 import { usePopupMenus } from "./hooks/usePopupMenus";
 import { useSchemaTreeState } from "./hooks/useSchemaTreeState";
+import { useAppSettings } from "./hooks/useAppSettings";
 import { useSplitLayout } from "./hooks/useSplitLayout";
 import { useSqlExecution } from "./hooks/useSqlExecution";
 import { useThemeMode } from "./hooks/useThemeMode";
@@ -75,6 +77,7 @@ export const App: React.FC = () => (
 const Workspace: React.FC = () => {
   const setStatus = useSetStatus();
   const { themeMode, setThemeMode, dark } = useThemeMode();
+  const { settings: appSettings, saveSettings: saveAppSettings } = useAppSettings();
   const { profiles, sessions, connectedProfiles, connectProfile, refreshSchema, toggleReadOnly, saveProfiles } =
     useConnections();
   const tabs = useWorkspaceTabs();
@@ -248,6 +251,7 @@ const Workspace: React.FC = () => {
     theme_light: () => setThemeMode("light"),
     theme_dark: () => setThemeMode("dark"),
     check_updates: () => void checkForUpdates(false),
+    open_settings: () => modals.openModal("settings"),
   });
 
   const ctxMenu = popups.ctxMenu;
@@ -288,6 +292,7 @@ const Workspace: React.FC = () => {
         onToggleSidebar={layout.toggleSidebar}
         onToggleInspector={() => tree.setInspectorVisible((v) => !v)}
         onCheckUpdates={() => void checkForUpdates(false)}
+        onOpenSettings={() => modals.openModal("settings")}
         onOpenHelp={openHelp}
       />
 
@@ -523,6 +528,17 @@ const Workspace: React.FC = () => {
           }}
           onRequestImport={() => void sharing.pickImportFile()}
           onRequestExport={(list, selectedIds) => sharing.openExport({ profiles: list, selectedIds })}
+          onePasswordEnabled={appSettings.onePassword.enabled}
+          onOpenSettings={() => modals.openModal("settings")}
+        />
+      )}
+
+      {modals.isOpen("settings") && (
+        <SettingsModal
+          settings={appSettings}
+          onePasswordProfileCount={profiles.filter((p) => p.onePasswordRef?.trim()).length}
+          onSave={saveAppSettings}
+          onClose={() => modals.closeModal("settings")}
         />
       )}
 

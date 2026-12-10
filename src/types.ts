@@ -249,3 +249,23 @@ export function resolveProfileAccent(p: ConnectionProfile): string {
   if (COLOR_TAG_MAP[tag]) return COLOR_TAG_MAP[tag];
   return ENV_META[p.environment]?.color ?? "#2563eb";
 }
+
+/** 環境設定画面の「1Password」欄 */
+export interface OnePasswordSettings {
+  /** 接続設定でパスワードの取得元に 1Password を選べるようにする */
+  enabled: boolean;
+  /** op 実行ファイルの場所。空なら自動で探す */
+  cliPath: string;
+}
+
+/** アプリ全体の設定（config_dir/settings.json） */
+export interface AppSettings {
+  onePassword: OnePasswordSettings;
+}
+
+/** 「連携を確認」の結果 */
+export interface OnePasswordCheck {
+  cliPath: string;
+  version: string;
+  vaults: string[];
+}

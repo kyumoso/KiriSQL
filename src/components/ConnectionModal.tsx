@@ -19,6 +19,10 @@ interface ConnectionModalProps {
   onRequestImport: () => void;
   /** 接続設定を .kiri ファイルに書き出す（この画面で編集中の内容を渡す） */
   onRequestExport: (list: ConnectionProfile[], selectedIds: string[]) => void;
+  /** 環境設定で 1Password 連携がオンか（オンのときパスワード欄で取得元を選べる） */
+  onePasswordEnabled?: boolean;
+  /** 環境設定を開く（1Password の連携確認など） */
+  onOpenSettings?: () => void;
 }
 
 const COLOR_PRESETS: { key: string; label: string; hex: string | null }[] = [
@@ -65,6 +69,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   onConnect,
   onRequestImport,
   onRequestExport,
+  onePasswordEnabled = false,
+  onOpenSettings,
 }) => {
   const [list, setList] = useState<ConnectionProfile[]>(
     profiles.length > 0 ? profiles : [makeBlank("mysql")]
@@ -117,6 +123,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const usesOnePassword =
     !!active?.onePasswordRef?.trim() || (!!active && onePasswordIds.has(active.id));
+  // 取得元の切替は、環境設定で 1Password 連携をオンにしたとき（または既に参照がある接続）だけ出す
+  const showPasswordSource = onePasswordEnabled || usesOnePassword;
 
   const setPasswordSource = (source: "manual" | "onePassword") => {
     setOnePasswordIds((prev) => {
@@ -563,6 +571,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <div>
                         <div className="pwd-label-row">
                           <label>パスワード</label>
+                          {showPasswordSource && (
                           <select
                             className="pwd-source"
                             aria-label="パスワードの取得元"
@@ -574,6 +583,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                             <option value="manual">直接入力</option>
                             <option value="onePassword">1Password</option>
                           </select>
+                          )}
                         </div>
                         {usesOnePassword ? (
                           <input
@@ -603,7 +613,15 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                         <div className="form-hint">
                           接続のたびに 1Password CLI (op) でパスワードを読み出します（KiriSQL には保存しません）。
                           参照は 1Password アプリでアイテムのフィールドを右クリック →「シークレット参照をコピー」で取得できます。
-                          事前に 1Password CLI をインストールし、1Password アプリの「設定 → 開発者 → 1Password CLI と連携」をオンにしてください。
+                          CLI の準備や連携の確認は{" "}
+                          {onOpenSettings ? (
+                            <button type="button" className="link-btn" style={{ fontSize: "inherit" }} onClick={onOpenSettings}>
+                              設定 → 1Password
+                            </button>
+                          ) : (
+                            "設定 → 1Password"
+                          )}{" "}
+                          から行えます。
                         </div>
                       </div>
                     )}

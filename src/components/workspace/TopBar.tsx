@@ -50,6 +50,7 @@ interface Props {
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onCheckUpdates: () => void;
+  onOpenSettings: () => void;
   onOpenHelp: () => void;
 }
 
@@ -215,6 +216,9 @@ export function TopBar(p: Props) {
                 <span>左下プロパティペインの表示切替</span>
               </button>
               <div className="popup-sep" />
+              <button className="popup-item" onClick={menuItem(p.onOpenSettings)}>
+                <span>設定...</span><span className="popup-hint">⌘,</span>
+              </button>
               <button className="popup-item" onClick={menuItem(p.onCheckUpdates)}>
                 <span>アップデートを確認...</span>
               </button>
