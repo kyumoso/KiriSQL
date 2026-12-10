@@ -8,8 +8,10 @@ import { DataDiffModal } from "./components/DataDiffModal";
 import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
+import { ProcessListModal } from "./components/ProcessListModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
+import { SnippetsModal } from "./components/SnippetsModal";
 import { SettingsModal, type SettingsCategory } from "./components/SettingsModal";
 import { EnvColorsContext } from "./context/EnvColorsContext";
 import { SqlBatchRunModal } from "./components/SqlBatchRunModal";
@@ -37,6 +39,8 @@ import { useConnectionSharing } from "./hooks/useConnectionSharing";
 import { useFileActions } from "./hooks/useFileActions";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useModals } from "./hooks/useModals";
+import { useSqlSnippets } from "./hooks/useSqlSnippets";
+import { snippetSourceSql } from "./sqlSnippets";
 import { usePopupMenus } from "./hooks/usePopupMenus";
 import { useSchemaTreeState } from "./hooks/useSchemaTreeState";
 import { useAppSettings } from "./hooks/useAppSettings";
@@ -108,6 +112,9 @@ const Workspace: React.FC = () => {
   const [dumpPreselect, setDumpPreselect] = useState<string | null>(null);
   const [dummyPreselect, setDummyPreselect] = useState<string | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
+  const sqlSnippets = useSqlSnippets();
+  /** スニペット画面を「エディタの SQL を保存」で開いたときの SQL（一覧として開いたときは null） */
+  const [snippetSaveSql, setSnippetSaveSql] = useState<string | null>(null);
 
   // アクティブタブに紐づく接続
   const activeProfile = useMemo(() => {
@@ -232,10 +239,41 @@ const Workspace: React.FC = () => {
     setHistoryItems(list);
     modals.openModal("history");
   };
+  const openSnippets = () => {
+    setSnippetSaveSql(null);
+    modals.openModal("snippets");
+  };
+  /** エディタの選択範囲（無ければ全体）をスニペットとして保存する画面を開く */
+  const saveSnippetFromEditor = () => {
+    if (activeTab.kind !== "sql") {
+      setStatus("SQL タブを開いてから保存してください。");
+      return;
+    }
+    const ed = editorRef.current;
+    const doc = ed?.getText() ?? activeTab.sql;
+    const sel = ed?.getSelection() ?? { start: 0, end: 0 };
+    const sqlText = snippetSourceSql(doc, sel.start, sel.end);
+    if (!sqlText) {
+      setStatus("保存する SQL がありません。エディタに SQL を書くか選択してください。");
+      return;
+    }
+    setSnippetSaveSql(sqlText);
+    modals.openModal("snippets");
+  };
+  /** スニペットをエディタに挿入。SQL タブ以外ではそのSQLで新規タブを開く */
+  const insertSnippet = (sqlText: string, name?: string) => {
+    if (activeTab.kind === "sql" && editorRef.current) editorRef.current.insertSnippet(sqlText);
+    else openSqlTab(sqlText, name);
+  };
   const openHelp = () => {
     api.openHelpHtml().catch((err) => setStatus(`ヘルプ起動エラー: ${String(err)}`));
   };
-  const formatActiveSql = () => updateActiveTab({ sql: formatBasicSql(activeTab.sql, appSettings.format) });
+  /** F9 / 整形ボタン / 右クリック: 選択範囲があればそこだけ、なければ全文を整形 */
+  const formatActiveSql = () => {
+    const fmt = (sql: string) => formatBasicSql(sql, appSettings.format);
+    if (editorRef.current) editorRef.current.formatSql(fmt);
+    else updateActiveTab({ sql: fmt(activeTab.sql) });
+  };
 
   // ---- キーボードショートカットとネイティブメニュー ----
 
@@ -266,6 +304,8 @@ const Workspace: React.FC = () => {
     theme_dark: () => setThemeMode("dark"),
     check_updates: () => void checkForUpdates(false),
     open_settings: () => openSettings(),
+    open_snippets: openSnippets,
+    save_snippet: saveSnippetFromEditor,
   });
 
   const ctxMenu = popups.ctxMenu;
@@ -276,6 +316,7 @@ const Workspace: React.FC = () => {
       <TopBar
         hasProfile={!!activeProfile}
         hasSession={!!activeSession}
+        canListProcesses={!!activeSession && activeProfile?.engine !== "sqlite"}
         hasConnectedProfiles={connectedProfiles.length > 0}
         isReadOnly={!!(activeSession?.isReadOnly ?? activeProfile?.isReadOnly)}
         docMenuOpen={popups.openMenu === "doc"}
@@ -292,6 +333,7 @@ const Workspace: React.FC = () => {
         onToggleReadOnly={() => activeProfile && toggleReadOnly(activeProfile)}
         onOpenDummy={() => openDummy(null)}
         onOpenHistory={openHistory}
+        onOpenProcesses={() => modals.openModal("processes")}
         onOpenDataDiff={() => modals.openModal("dataDiff")}
         onOpenMigration={() => modals.openModal("migration")}
         onExportSchemaDoc={(fmt) => {
@@ -421,6 +463,8 @@ const Workspace: React.FC = () => {
                 onFormat={formatActiveSql}
                 onOpenEr={() => openErTab()}
                 onOpenDump={() => openDump(null)}
+                onOpenSnippets={openSnippets}
+                onSaveSnippet={saveSnippetFromEditor}
               />
 
               {/* Upper SQL Editor + Draggable Horizontal Splitter + Lower Result Pane */}
@@ -442,6 +486,7 @@ const Workspace: React.FC = () => {
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
                     editorRef={editorRef}
                     editorSettings={appSettings.editor}
+                    snippets={sqlSnippets.snippets}
                   />
                 </div>
                 <div className="h-splitter" onMouseDown={layout.startEditorSplitDrag} />
@@ -626,11 +671,40 @@ const Workspace: React.FC = () => {
         />
       )}
 
+      {modals.isOpen("snippets") && (
+        <SnippetsModal
+          snippets={sqlSnippets.snippets}
+          initialSql={snippetSaveSql}
+          onSave={sqlSnippets.upsertSnippet}
+          onDelete={sqlSnippets.deleteSnippet}
+          onInsert={(sqlText) => insertSnippet(sqlText)}
+          onOpenInNewTab={(sqlText, name) => openSqlTab(sqlText, name)}
+          onToast={setStatus}
+          onClose={() => {
+            modals.closeModal("snippets");
+            setSnippetSaveSql(null);
+          }}
+        />
+      )}
+
       {modals.isOpen("history") && (
         <HistoryModal
           items={historyItems}
           onClose={() => modals.closeModal("history")}
           onOpenSql={(sql) => openSqlTab(sql)}
+        />
+      )}
+
+      {modals.isOpen("processes") && activeProfile && activeSession && activeProfile.engine !== "sqlite" && (
+        <ProcessListModal
+          profile={activeProfile}
+          isReadOnly={activeReadOnly}
+          tabTitles={Object.fromEntries(tabs.tabs.map((t) => [t.id, t.title]))}
+          onOpenSql={(sql) => {
+            openSqlTab(sql);
+            modals.closeModal("processes");
+          }}
+          onClose={() => modals.closeModal("processes")}
         />
       )}
 

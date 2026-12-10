@@ -13,6 +13,7 @@ import {
 } from "../sqlSafetyAndBind";
 import type {
   ConnectionProfile,
+  ExplainResult,
   FileBatchExecutionResponse,
   QueryResult,
   SchemaSnapshot,
@@ -82,7 +83,7 @@ export function useSqlExecution({
   );
   const [progressByTab, setProgressByTab] = useState<Record<string, SqlProgressEvent | null>>({});
   const [txStateByTab, setTxStateByTab] = useState<Record<string, BatchStatusMeta>>({});
-  const [explainByTab, setExplainByTab] = useState<Record<string, QueryResult | null>>({});
+  const [explainByTab, setExplainByTab] = useState<Record<string, ExplainResult | null>>({});
   // 二重実行防止用。state は描画用、ref は非同期処理の中で最新値を即座に見るため
   const executingTabsRef = useRef<Set<string>>(new Set());
   const [executingTabs, setExecutingTabs] = useState<Record<string, boolean>>({});

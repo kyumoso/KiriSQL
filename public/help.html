@@ -552,13 +552,14 @@ kbd {
   </section>
 
   <!-- 3. SQL Editor, Autocomplete, Bind & EXPLAIN -->
-  <section id="editor" class="guide-sec" data-keywords="SQLエディタ 補完 オートコンプリート Ctrl+Space Tab JOIN ON 論理名 バインド変数 EXPLAIN 実行計画 SQL整形 比較実行 履歴">
+  <section id="editor" class="guide-sec" data-keywords="SQLエディタ 補完 オートコンプリート スニペット よく使うSQL テンプレート Ctrl+Space Tab JOIN ON 論理名 バインド変数 EXPLAIN 実行計画 SQL整形 比較実行 履歴">
     <h2><span class="sec-num">3</span> SQLエディタ・高度な補完・実行計画</h2>
     <p class="sec-lead">テーブル・カラム物理名だけでなく日本語の論理名や外部キー関係を理解するインテリジェント補完と、実務向けの分析機能を搭載しています。</p>
 
     <div class="legend">
       <div class="legend-item"><strong>コンテキスト補完 (<kbd>Ctrl</kbd>+<kbd>Space</kbd>)</strong><code>SELECT * </code> 後の <code>FROM</code> 提案、<code>FROM / JOIN</code> 後のテーブル候補、<code>エイリアス.</code> のカラム候補と「全カラム展開」、外部キーに基づく <code>JOIN ... ON</code> 自動提案に対応しています。</div>
       <div class="legend-item"><strong>補完候補の操作 (<kbd>Tab</kbd> / <kbd>⇧Tab</kbd> / <kbd>Enter</kbd>)</strong><kbd>Tab</kbd> で次の候補へ移動（候補が1件のみなら即確定）、<kbd>⇧Tab</kbd> で前の候補へ移動、<kbd>Enter</kbd> で確定します。日本語論理名やスネークケース頭文字での絞り込みにも対応します。</div>
+      <div class="legend-item"><strong>よく使うSQL (スニペット) (<kbd>⌘J</kbd> / <kbd>⇧⌘J</kbd>)</strong>エディタで SQL を選択して <kbd>⇧⌘J</kbd>（未選択なら全体）で名前を付けて保存できます。保存したスニペットは補完候補に ★ 付きで出るので、名前やメモの一部を入力して <kbd>Enter</kbd> で挿入できます。<kbd>⌘J</kbd> の一覧では検索・編集・削除・新規タブで開くができます。SQL 内に <code>${テーブル}</code> のように書くと、挿入後に <kbd>Tab</kbd> で順に入力欄を移動できます。</div>
       <div class="legend-item"><strong>バインド変数 (<code class="param">:param</code> / <code class="param">@param</code>)</strong>SQL 内にバインド変数が含まれる場合、実行時に入力モーダルが自動で開き、文字列・数値/生SQL・NULL を指定して実行できます（直前の入力値を記憶）。</div>
       <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>ツールバーの <code>?</code> アイコンから実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
       <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
@@ -652,6 +653,8 @@ kbd {
         <tr><td><kbd>⌘</kbd> + <kbd>Return</kbd> / <kbd>F5</kbd></td><td>SQL を実行（選択中の実行モードで実行）</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>Ctrl</kbd> + <kbd>Space</kbd></td><td>SQL / WHERE 補完ポップアップを手動表示</td><td>SQL / WHERE</td></tr>
         <tr><td><kbd>Tab</kbd> / <kbd>⇧</kbd> + <kbd>Tab</kbd></td><td>補完候補の下移動（1件時は即確定） / 上移動</td><td>補完ポップアップ</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>J</kbd></td><td>よく使うSQL (スニペット) の一覧を開く</td><td>全体</td></tr>
+        <tr><td><kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>J</kbd></td><td>選択中の SQL (未選択なら全体) をスニペットに保存</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>F9</kbd></td><td>SQL を自動整形 (フォーマット)</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>/</kbd></td><td>選択行のコメントアウト切替 (<code>--</code>)</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>Z</kbd> / <kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>Z</kbd></td><td>元に戻す / やり直す</td><td>SQLエディタ</td></tr>

@@ -12,6 +12,8 @@ export type ModalName =
   | "migration"
   | "dummy"
   | "history"
+  | "processes"
+  | "snippets"
   | "settings";
 
 /**
