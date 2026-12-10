@@ -1,4 +1,6 @@
-import { ChevronDown, Database, Plus } from "lucide-react";
+import { Fragment } from "react";
+import { ChevronDown, Database, Folder, Plus } from "lucide-react";
+import { groupProfilesByFolder, useFolderView } from "../../connectionFolders";
 import { useConnections } from "../../context/ConnectionsContext";
 import { resolveProfileAccent, type ConnectionProfile, type SchemaSnapshot } from "../../types";
 import { ConnectionStatusPill, engineLabel, statusDotClass } from "./ConnectionStatusPill";
@@ -29,6 +31,48 @@ export function ConnectionComboBar({
   const envColors = useEnvColors();
   const { profiles, sessions, connectingIds } = useConnections();
   const activeBusy = activeProfile ? !!connectingIds[activeProfile.id] : false;
+
+  const { order: folderOrder } = useFolderView();
+  const groups = groupProfilesByFolder(profiles, folderOrder);
+
+  const renderItem = (p: ConnectionProfile, inFolder: boolean) => {
+    const isConn = !!sessions[p.id];
+    const isBusy = !!connectingIds[p.id];
+    const isBound = activeProfile?.id === p.id;
+    const ro = sessions[p.id]?.isReadOnly ?? p.isReadOnly;
+    return (
+      <button
+        key={p.id}
+        className={`a5-conn-dd-item ${isBound ? "selected" : ""} ${inFolder ? "in-folder" : ""}`}
+        onClick={() => {
+          onClose();
+          onPickProfile(p);
+        }}
+      >
+        <span className="a5-conn-dd-left">
+          <span className="db-icon-with-dot">
+            <Database
+              size={13}
+              style={{
+                color: resolveProfileAccent(p, envColors),
+                opacity: isConn ? 1 : 0.55,
+              }}
+            />
+            <span className={statusDotClass(isBusy, isConn)} />
+          </span>
+          <ProfileBadge profile={p} />
+          <span>
+            {p.name}
+            {ro ? " [読取専用]" : ""}
+          </span>
+        </span>
+        <span className="a5-conn-dd-right">
+          <span className="a5-conn-dd-hint">{engineLabel(p.engine)}</span>
+          <ConnectionStatusPill busy={isBusy} connected={isConn} readOnly={ro} />
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="a5-conn-bar-wrap">
@@ -77,44 +121,17 @@ export function ConnectionComboBar({
 
       {open && (
         <div className="a5-conn-dropdown" onClick={(e) => e.stopPropagation()}>
-          {profiles.map((p) => {
-            const isConn = !!sessions[p.id];
-            const isBusy = !!connectingIds[p.id];
-            const isBound = activeProfile?.id === p.id;
-            const ro = sessions[p.id]?.isReadOnly ?? p.isReadOnly;
-            return (
-              <button
-                key={p.id}
-                className={`a5-conn-dd-item ${isBound ? "selected" : ""}`}
-                onClick={() => {
-                  onClose();
-                  onPickProfile(p);
-                }}
-              >
-                <span className="a5-conn-dd-left">
-                  <span className="db-icon-with-dot">
-                    <Database
-                      size={13}
-                      style={{
-                        color: resolveProfileAccent(p, envColors),
-                        opacity: isConn ? 1 : 0.55,
-                      }}
-                    />
-                    <span className={statusDotClass(isBusy, isConn)} />
-                  </span>
-                  <ProfileBadge profile={p} />
-                  <span>
-                    {p.name}
-                    {ro ? " [読取専用]" : ""}
-                  </span>
-                </span>
-                <span className="a5-conn-dd-right">
-                  <span className="a5-conn-dd-hint">{engineLabel(p.engine)}</span>
-                  <ConnectionStatusPill busy={isBusy} connected={isConn} readOnly={ro} />
-                </span>
-              </button>
-            );
-          })}
+          {groups.folders
+            .filter((f) => f.profiles.length > 0)
+            .map((f) => (
+              <Fragment key={`f:${f.name}`}>
+                <div className="a5-conn-dd-folder">
+                  <Folder size={11} /> {f.name}
+                </div>
+                {f.profiles.map((p) => renderItem(p, true))}
+              </Fragment>
+            ))}
+          {groups.ungrouped.map((p) => renderItem(p, false))}
           <div className="popup-sep" />
           <button
             className="a5-conn-dd-item"

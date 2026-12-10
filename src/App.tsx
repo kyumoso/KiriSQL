@@ -324,6 +324,7 @@ const Workspace: React.FC = () => {
             onOpenTableEditor={openTableEditor}
             onOpenEr={openErTab}
             onOpenContextMenu={popups.setCtxMenu}
+            onExportProfiles={(ids) => sharing.openExport({ selectedIds: ids })}
           />
         )}
 
