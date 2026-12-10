@@ -1,3 +1,4 @@
+import type React from "react";
 import { AlignLeft, Clock, Database, Eye, Network, Play, RefreshCw, Sparkles, Star, Table2, X, XCircle } from "lucide-react";
 import { useConnections } from "../../context/ConnectionsContext";
 import type { SchemaTreeState } from "../../hooks/useSchemaTreeState";
@@ -19,6 +20,10 @@ export interface TreeNodeCallbacks {
 interface Props extends TreeNodeCallbacks {
   profile: ConnectionProfile;
   tree: SchemaTreeState;
+  /** 接続行に付けるドラッグ・右クリックなどのハンドラ（フォルダ分け用） */
+  rowProps?: React.HTMLAttributes<HTMLDivElement>;
+  /** ドラッグ中の接続をこの行の前に落とせるとき */
+  dropBefore?: boolean;
 }
 
 function TreeCaret({ expanded }: { expanded: boolean }) {
@@ -62,6 +67,8 @@ export function ConnectionTreeNode({
   onOpenEr,
   onOpenContextMenu,
   onHoverTip,
+  rowProps,
+  dropBefore,
 }: Props) {
   const envColors = useEnvColors();
   const { sessions, connectingIds, refreshSchema, disconnectProfile, switchSchema } = useConnections();
@@ -120,7 +127,8 @@ export function ConnectionTreeNode({
   return (
     <div className="tree-conn-block">
       <div
-        className={`tree-conn-row ${snap ? "connected" : "disconnected"}`}
+        {...rowProps}
+        className={`tree-conn-row ${snap ? "connected" : "disconnected"}${dropBefore ? " drop-before" : ""}`}
         onDoubleClick={() => (snap ? onUseProfile(prof.id) : onConnect(prof))}
       >
         <span

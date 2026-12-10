@@ -92,6 +92,9 @@ pub struct ConnectionProfile {
     /// 空でなければ接続のたびに 1Password CLI でパスワードを読み出し、パスワード欄は使わない。
     #[serde(default)]
     pub one_password_ref: String,
+    /// 接続一覧で入れるフォルダ名。空ならフォルダに入れない（一覧の直下）。
+    #[serde(default)]
+    pub folder: String,
 }
 
 fn default_true() -> bool {

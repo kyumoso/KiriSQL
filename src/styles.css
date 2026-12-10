@@ -1558,7 +1558,7 @@ body,
 }
 
 .conn-list-col {
-  width: 248px;
+  width: 252px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -5471,6 +5471,147 @@ label.share-row:hover {
   flex-direction: row;
 }
 
+/* ---------------------------------------------------------------- 接続一覧のフォルダ (#34) */
+.folder-ico {
+  color: #c9952b;
+  flex-shrink: 0;
+}
+
+.tree-folder-row {
+  height: 25px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  outline-offset: -1.5px;
+}
+
+.tree-folder-row:hover {
+  background: var(--bg-hover);
+}
+
+.tree-folder-row.drop-target {
+  background: rgba(59, 136, 232, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(59, 136, 232, 0.7);
+}
+
+.tree-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-folder-row .tree-count {
+  font-weight: 500;
+}
+
+.tree-folder-input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  font-size: 12px;
+  padding: 0 5px;
+}
+
+.tree-folder-children {
+  padding-left: 12px;
+}
+
+.tree-conn-row.drop-before {
+  box-shadow: inset 0 2px 0 #3b88e8;
+}
+
+.db-tree-scroll.drop-root,
+.conn-list-items.drop-root {
+  box-shadow: inset 0 0 0 1px rgba(59, 136, 232, 0.55);
+}
+
+.ctx-menu-label {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ctx-menu button.checked::after {
+  content: "  ✓";
+}
+
+.ctx-menu button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* 接続設定ダイアログ */
+.conn-folder-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.conn-folder-head {
+  position: relative;
+}
+
+.conn-folder-head .tree-folder-row {
+  padding-right: 52px;
+}
+
+.conn-folder-actions {
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.conn-folder-head:hover .conn-folder-actions,
+.conn-folder-actions:focus-within {
+  opacity: 1;
+}
+
+.conn-folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 10px;
+}
+
+.conn-folder-empty {
+  margin-left: 28px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 2px 0 4px;
+}
+
+/* 書き出しダイアログ */
+.share-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--bg-canvas);
+}
+
+.share-folder-row:hover {
+  background: var(--bg-hover);
+}
+
+.share-folder-name {
+  flex: 1;
+  min-width: 0;
+
 /* ===== 実行中のクエリ一覧 (ProcessListModal) ===== */
 .process-modal { width: min(1120px, 94vw); height: min(680px, 90vh); }
 .proc-title { display: flex; align-items: center; gap: 8px; }
@@ -5604,6 +5745,43 @@ label.share-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.share-folder .share-row {
+  padding-left: 30px;
+}
+
+.share-folder-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* 接続先プルダウン */
+.a5-conn-dd-folder {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.a5-conn-dd-folder svg {
+  color: #c9952b;
+}
+
+.a5-conn-dd-item.in-folder {
+  padding-left: 22px;
+}
+
+.conn-list-toolbar {
+  padding: 7px 6px;
+}
+
+.conn-list-toolbar .mini-pill:not(.icon-only) {
+  padding: 0 5px;
+
 .snip-item.selected .snip-item-sub { color: #d6e6fb; }
 .snip-empty { padding: 14px 8px; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
 .snip-empty.detail { margin: auto; text-align: center; }

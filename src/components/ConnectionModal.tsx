@@ -1,9 +1,27 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, FolderPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { OnePasswordIcon } from "./OnePasswordIcon";
 import { ProfileBadge } from "./ProfileBadge";
 import { useEnvColors } from "../context/EnvColorsContext";
+import { FolderNameInput, FolderRow } from "./sidebar/FolderRow";
+import {
+  flattenByFolder,
+  folderOf,
+  getFolderOrder,
+  groupProfilesByFolder,
+  moveProfileToFolder,
+  nextFolderName,
+  normalizeFolderName,
+  orderedFolderNames,
+  removeFolderFromProfiles,
+  renameCollapsed,
+  renameFolderInProfiles,
+  renameInOrder,
+  setFolderOrder,
+  toggleFolderCollapsed,
+  useFolderView,
+} from "../connectionFolders";
 import {
   COLOR_KEYS,
   COLOR_NAMES,
@@ -34,6 +52,9 @@ interface ConnectionModalProps {
   onOpenColorSettings?: () => void;
 }
 
+
+/** フォルダ欄の「新しいフォルダ...」（フォルダ名と重ならない値） */
+const NEW_FOLDER = "\u0000new-folder";
 
 const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
   id: crypto.randomUUID(),
@@ -73,8 +94,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   onOpenColorSettings,
 }) => {
   const [list, setList] = useState<ConnectionProfile[]>(
-    profiles.length > 0 ? profiles : [makeBlank("mysql")]
+    profiles.length > 0 ? flattenByFolder(profiles, getFolderOrder()) : [makeBlank("mysql")]
   );
+  // フォルダの並び順（空のフォルダを含む）。保存したときに反映する
+  const [folders, setFolders] = useState<string[]>(() => orderedFolderNames(profiles, getFolderOrder()));
+  const { collapsed } = useFolderView();
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>(
     initialSelectedId && profiles.some((p) => p.id === initialSelectedId)
       ? initialSelectedId
@@ -84,8 +110,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-  const [dropIdx, setDropIdx] = useState<number | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropId, setDropId] = useState<string | null>(null);
   // パスワードの取得元に 1Password を選んだ接続（参照を入力する前でも入力欄を出すため）
   const [onePasswordIds, setOnePasswordIds] = useState<Set<string>>(
     () => new Set(profiles.filter((p) => p.onePasswordRef?.trim()).map((p) => p.id))
@@ -149,8 +175,9 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   };
 
   const handleAdd = () => {
-    const p = makeBlank("mysql");
-    setList((prev) => [...prev, p]);
+    // 選択中の接続と同じフォルダに追加する
+    const p = { ...makeBlank("mysql"), folder: active ? folderOf(active) : "" };
+    setList((prev) => moveProfileToFolder([...prev, p], p.id, p.folder));
     setSelectedId(p.id);
     setTestStatus(null);
   };
@@ -186,25 +213,65 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     setTestStatus(null);
   };
 
+  // 画面の並び（フォルダ順）と、選択中の接続と同じフォルダの接続
+  const grouped = groupProfilesByFolder(list, folders);
+  const displayList = [...grouped.folders.flatMap((f) => f.profiles), ...grouped.ungrouped];
+  const siblings = active ? displayList.filter((p) => folderOf(p) === folderOf(active)) : [];
+  const siblingIdx = active ? siblings.findIndex((p) => p.id === active.id) : -1;
+
+  /** 同じフォルダの中で1つ上・下へ動かす */
   const handleMove = (delta: -1 | 1) => {
-    const target = activeIndex + delta;
-    if (target < 0 || target >= list.length) return;
-    setList((prev) => {
-      const next = [...prev];
-      const [item] = next.splice(activeIndex, 1);
-      next.splice(target, 0, item);
-      return next;
-    });
+    const target = siblings[siblingIdx + delta];
+    if (!target) return;
+    // 下へ動かすときは「2つ下の直前」＝ 1つ下の直後
+    const before = delta < 0 ? target.id : siblings[siblingIdx + 2]?.id ?? null;
+    setList((prev) => moveProfileToFolder(prev, active.id, folderOf(active), before));
   };
 
-  const handleDropReorder = (from: number, to: number) => {
-    if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
-    setList((prev) => {
-      const next = [...prev];
-      const [item] = next.splice(from, 1);
-      next.splice(to, 0, item);
-      return next;
-    });
+  /** ドラッグした接続を target の位置（別フォルダならそのフォルダ）へ動かす */
+  const handleDropReorder = (fromId: string, target: ConnectionProfile) => {
+    if (fromId === target.id) return;
+    const from = displayList.findIndex((p) => p.id === fromId);
+    const to = displayList.findIndex((p) => p.id === target.id);
+    const folder = folderOf(target);
+    let before: string | null = target.id;
+    if (from >= 0 && from < to) {
+      // 下へドラッグしたときは target の後ろに置く
+      const same = displayList.filter((p) => folderOf(p) === folder && p.id !== fromId);
+      before = same[same.findIndex((p) => p.id === target.id) + 1]?.id ?? null;
+    }
+    setList((prev) => moveProfileToFolder(prev, fromId, folder, before));
+  };
+
+  const moveToFolder = (id: string, folder: string) =>
+    setList((prev) => moveProfileToFolder(prev, id, folder));
+
+  /** 新しいフォルダを作り、名前の入力を始める（接続を渡すとその接続を入れる） */
+  const handleNewFolder = (withId?: string) => {
+    const names = orderedFolderNames(list, folders);
+    const name = nextFolderName(names);
+    setFolders([...names, name]);
+    if (withId) moveToFolder(withId, name);
+    setRenamingFolder(name);
+  };
+
+  const handleRenameFolder = (from: string, raw: string) => {
+    const to = normalizeFolderName(raw);
+    if (!to || to === from) return;
+    setFolders((prev) => renameInOrder(orderedFolderNames(list, prev), from, to));
+    setList((prev) => renameFolderInProfiles(prev, from, to));
+    renameCollapsed(from, to);
+  };
+
+  const handleDeleteFolder = (name: string) => {
+    setFolders((prev) => prev.filter((n) => n !== name));
+    setList((prev) => removeFolderFromProfiles(prev, name));
+  };
+
+  /** 保存する一覧：画面の並び順にし、フォルダ名を整える */
+  const listForSave = () => {
+    setFolderOrder(orderedFolderNames(list, folders));
+    return flattenByFolder(list, folders).map((p) => ({ ...p, folder: normalizeFolderName(p.folder ?? "") }));
   };
 
   const handleBrowseSqlite = async () => {
@@ -246,14 +313,14 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   };
 
   const handleSaveOnly = async () => {
-    await onSaveProfiles(list);
+    await onSaveProfiles(listForSave());
     onClose();
   };
 
   const handleSaveAndConnect = async () => {
     setBusy(true);
     try {
-      await onSaveProfiles(list);
+      await onSaveProfiles(listForSave());
       await onConnect(active);
       onClose();
     } finally {
@@ -263,6 +330,81 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const engineLabel = (eng: DbEngine) =>
     eng === "mysql" ? "MySQL" : eng === "postgresql" ? "PostgreSQL" : "SQLite";
+
+  const endDrag = () => {
+    setDragId(null);
+    setDropId(null);
+    setDropFolder(null);
+  };
+
+  /** 書き出しダイアログに渡す一覧（編集中の内容。フォルダ名は整えておく） */
+  const listForExport = () =>
+    flattenByFolder(list, folders).map((p) => ({ ...p, folder: normalizeFolderName(p.folder ?? "") }));
+
+  const renderItem = (p: ConnectionProfile) => {
+    const accent = resolveProfileAccent(p, envColors);
+    const endpoint =
+      p.engine === "sqlite"
+        ? p.sqlitePath || ":memory:"
+        : `${p.host}:${p.port || (p.engine === "postgresql" ? 5432 : 3306)}`;
+    const idx = displayList.findIndex((x) => x.id === p.id);
+    const dragIdx = dragId ? displayList.findIndex((x) => x.id === dragId) : -1;
+    const isDragging = dragId === p.id;
+    const isDropBefore = dropId === p.id && dragIdx >= 0 && dragIdx > idx;
+    const isDropAfter = dropId === p.id && dragIdx >= 0 && dragIdx < idx;
+    return (
+      <div
+        key={p.id}
+        draggable
+        role="button"
+        tabIndex={0}
+        className={`conn-list-item-card ${p.id === active.id ? "active" : ""} ${isDragging ? "dragging" : ""} ${isDropBefore ? "drop-before" : ""} ${isDropAfter ? "drop-after" : ""}`}
+        onClick={() => {
+          setSelectedId(p.id);
+          setTestStatus(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setSelectedId(p.id);
+            setTestStatus(null);
+          }
+        }}
+        onDragStart={(e) => {
+          setDragId(p.id);
+          setSelectedId(p.id);
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", p.id);
+        }}
+        onDragOver={(e) => {
+          if (!dragId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "move";
+          if (dropId !== p.id) setDropId(p.id);
+          if (dropFolder !== null) setDropFolder(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (dragId) handleDropReorder(dragId, p);
+          endDrag();
+        }}
+        onDragEnd={endDrag}
+      >
+        <div className="conn-item-top">
+          <span className="conn-drag-handle" title="ドラッグで並び替え">
+            <GripVertical size={12} />
+          </span>
+          <ProfileBadge profile={p} />
+          <span className="conn-list-name">{p.name || "(無題)"}</span>
+        </div>
+        <div className="conn-item-sub">
+          {engineLabel(p.engine)} · {endpoint}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="modal-backdrop">
@@ -292,7 +434,14 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
               <div className="conn-list-toolbar-group">
                 <button
                   className="mini-pill icon-only"
-                  disabled={activeIndex <= 0}
+                  onClick={() => handleNewFolder()}
+                  title="新しいフォルダ — 接続をドラッグしてフォルダに入れられます"
+                >
+                  <FolderPlus size={12} />
+                </button>
+                <button
+                  className="mini-pill icon-only"
+                  disabled={siblingIdx <= 0}
                   onClick={() => handleMove(-1)}
                   title="上へ移動"
                 >
@@ -300,7 +449,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </button>
                 <button
                   className="mini-pill icon-only"
-                  disabled={activeIndex >= list.length - 1}
+                  disabled={siblingIdx < 0 || siblingIdx >= siblings.length - 1}
                   onClick={() => handleMove(1)}
                   title="下へ移動"
                 >
@@ -308,73 +457,82 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </button>
               </div>
             </div>
-            <div className="conn-list-items">
-              {list.map((p, idx) => {
-                const accent = resolveProfileAccent(p, envColors);
-                const endpoint =
-                  p.engine === "sqlite"
-                    ? p.sqlitePath || ":memory:"
-                    : `${p.host}:${p.port || (p.engine === "postgresql" ? 5432 : 3306)}`;
-                const isDragging = dragIdx === idx;
-                const isDropBefore =
-                  dropIdx === idx && dragIdx !== null && dragIdx > idx;
-                const isDropAfter =
-                  dropIdx === idx && dragIdx !== null && dragIdx < idx;
-                return (
-                  <div
-                    key={p.id}
-                    draggable
-                    role="button"
-                    tabIndex={0}
-                    className={`conn-list-item-card ${p.id === active.id ? "active" : ""} ${isDragging ? "dragging" : ""} ${isDropBefore ? "drop-before" : ""} ${isDropAfter ? "drop-after" : ""}`}
-                    onClick={() => {
-                      setSelectedId(p.id);
-                      setTestStatus(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedId(p.id);
-                        setTestStatus(null);
-                      }
-                    }}
-                    onDragStart={(e) => {
-                      setDragIdx(idx);
-                      setSelectedId(p.id);
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", p.id);
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      if (dropIdx !== idx) setDropIdx(idx);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragIdx !== null) {
-                        handleDropReorder(dragIdx, idx);
-                      }
-                      setDragIdx(null);
-                      setDropIdx(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragIdx(null);
-                      setDropIdx(null);
-                    }}
-                  >
-                    <div className="conn-item-top">
-                      <span className="conn-drag-handle" title="ドラッグで並び替え">
-                        <GripVertical size={12} />
-                      </span>
-                      <ProfileBadge profile={p} />
-                      <span className="conn-list-name">{p.name || "(無題)"}</span>
+            <div
+              className={`conn-list-items ${dragId && dropFolder === "" ? "drop-root" : ""}`}
+              onDragOver={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                if (dropFolder !== "") setDropFolder("");
+                if (dropId) setDropId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                // 一覧の空いているところに落としたら、フォルダの外（末尾）へ
+                if (dragId) moveToFolder(dragId, "");
+                endDrag();
+              }}
+            >
+              {grouped.folders.map((f) => (
+                <div key={`folder:${f.name}`} className="conn-folder-block">
+                  {renamingFolder === f.name ? (
+                    <FolderNameInput
+                      initial={f.name}
+                      onDone={(next) => {
+                        setRenamingFolder(null);
+                        if (next !== null) handleRenameFolder(f.name, next);
+                      }}
+                    />
+                  ) : (
+                    <div className="conn-folder-head">
+                      <FolderRow
+                        name={f.name}
+                        count={f.profiles.length}
+                        expanded={!collapsed.includes(f.name)}
+                        dropTarget={!!dragId && dropFolder === f.name}
+                        onToggle={() => toggleFolderCollapsed(f.name)}
+                        onRename={() => setRenamingFolder(f.name)}
+                        onDragOver={(e) => {
+                          if (!dragId) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dropFolder !== f.name) setDropFolder(f.name);
+                          if (dropId) setDropId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dragId) moveToFolder(dragId, f.name);
+                          endDrag();
+                        }}
+                      />
+                      <div className="conn-folder-actions">
+                        <button
+                          className="icon-mini-btn"
+                          title="このフォルダの接続を .kiri に書き出す"
+                          disabled={f.profiles.length === 0}
+                          onClick={() => onRequestExport(listForExport(), f.profiles.map((p) => p.id))}
+                        >
+                          <FileOutput size={12} />
+                        </button>
+                        <button
+                          className="icon-mini-btn"
+                          title="フォルダを削除（中の接続はフォルダの外へ移します）"
+                          onClick={() => handleDeleteFolder(f.name)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
-                    <div className="conn-item-sub">
-                      {engineLabel(p.engine)} · {endpoint}
-                    </div>
-                  </div>
-                );
-              })}
+                  )}
+                  {!collapsed.includes(f.name) && f.profiles.length > 0 && (
+                    <div className="conn-folder-children">{f.profiles.map(renderItem)}</div>
+                  )}
+                  {!collapsed.includes(f.name) && f.profiles.length === 0 && (
+                    <div className="conn-folder-empty">接続をここへドラッグ</div>
+                  )}
+                </div>
+              ))}
+              {grouped.ungrouped.map(renderItem)}
             </div>
             <div className="conn-list-share-bar">
               <button
@@ -386,7 +544,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
               </button>
               <button
                 className="mini-pill"
-                onClick={() => onRequestExport(list, [active.id])}
+                onClick={() => onRequestExport(listForExport(), [active.id])}
                 title="接続設定を .kiri ファイルに書き出して共有する（パスワードは含まれません）"
               >
                 <FileOutput size={12} /> 書き出し...
@@ -421,6 +579,25 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     value={active.name}
                     onChange={(e) => updateActive({ name: e.target.value })}
                   />
+                </div>
+
+                <div className="form-row">
+                  <label>フォルダ</label>
+                  <select
+                    value={folderOf(active)}
+                    onChange={(e) => {
+                      if (e.target.value === NEW_FOLDER) handleNewFolder(active.id);
+                      else moveToFolder(active.id, e.target.value);
+                    }}
+                  >
+                    <option value="">（フォルダに入れない）</option>
+                    {grouped.folders.map((f) => (
+                      <option key={f.name} value={f.name}>
+                        {f.name}
+                      </option>
+                    ))}
+                    <option value={NEW_FOLDER}>＋ 新しいフォルダ...</option>
+                  </select>
                 </div>
 
                 <div className="form-row two-col">

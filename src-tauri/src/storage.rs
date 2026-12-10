@@ -304,6 +304,7 @@ fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
             tls_mode: Default::default(),
             tls_ca_file: String::new(),
             one_password_ref: String::new(),
+            folder: String::new(),
         });
     }
 
