@@ -270,6 +270,15 @@ export function buildErColumnGroups(
       }
     }
   }
+  // 列名から推定したリレーションも配置に使う（FK 制約の無いスキーマでも、関連するテーブルを近くに並べるため）。
+  // 推定線の表示・非表示で配置が変わらないよう、表示設定にかかわらず常に含める。
+  for (const [ch, , pa] of inferErRelations(realTables, tableIdOf)) {
+    if (ch === pa) continue;
+    if (!parentsOf.has(ch)) parentsOf.set(ch, new Set());
+    parentsOf.get(ch)!.add(pa);
+    link(ch, pa);
+    link(pa, ch);
+  }
   const schemas = Array.from(new Set(realTables.map((t) => t.schema || "main")));
   const groups: [string, string[]][] = [];
   let layered = false;
