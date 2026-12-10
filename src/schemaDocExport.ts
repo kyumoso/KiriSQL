@@ -170,9 +170,13 @@ export function inferErRelations(
       if (colLow.endsWith("_id") || colLow.endsWith("_cd") || colLow.endsWith("_code")) {
         let matched: { id: string; pkCol: string } | null = null;
         let ambiguous = false;
-        for (const [pkKey, list] of pkOwners.entries()) {
+        // 「_」の後ろの部分（例: a_b_user_id → b_user_id, user_id, id）が主キー名と一致するかを見る。
+        // 主キー名を全部なめるとテーブル数の 2 乗になり、2000 テーブルで 0.3 秒かかっていた。
+        for (let p = colLow.indexOf("_"); p >= 0; p = colLow.indexOf("_", p + 1)) {
+          const pkKey = colLow.slice(p + 1);
           if (pkKey.length < 4 || pkKey === "id") continue;
-          if (colLow.endsWith("_" + pkKey)) {
+          const list = pkOwners.get(pkKey);
+          if (list) {
             const valid = list.filter((o) => o.id !== srcId);
             if (valid.length === 1) {
               if (matched && matched.id !== valid[0].id) {
@@ -200,15 +204,14 @@ function orderColumnsByNeighbors(groups: [string, string[]][], neighbors: Map<st
   if (groups.length < 2 || neighbors.size === 0) return;
   const pos = new Map<string, number>();
   const col = new Map<string, number>();
-  const refresh = () => {
-    groups.forEach(([, ids], c) =>
-      ids.forEach((id, i) => {
-        pos.set(id, ids.length > 1 ? i / (ids.length - 1) : 0.5);
-        col.set(id, c);
-      })
-    );
+  const refresh = (c: number) => {
+    const ids = groups[c][1];
+    ids.forEach((id, i) => {
+      pos.set(id, ids.length > 1 ? i / (ids.length - 1) : 0.5);
+      col.set(id, c);
+    });
   };
-  refresh();
+  groups.forEach((_, c) => refresh(c));
   const sweep = (c: number) => {
     const ids = groups[c][1];
     const key = new Map<string, number>();
@@ -227,7 +230,8 @@ function orderColumnsByNeighbors(groups: [string, string[]][], neighbors: Map<st
     }
     const order = new Map(ids.map((id, i) => [id, i]));
     ids.sort((a, b) => key.get(a)! - key.get(b)! || order.get(a)! - order.get(b)!);
-    refresh();
+    // 位置が変わるのはこの列だけなので、この列だけ更新する（全列を更新すると大きなスキーマで遅い）
+    refresh(c);
   };
   for (let it = 0; it < 6; it++) {
     for (let c = 1; c < groups.length; c++) sweep(c);
