@@ -525,7 +525,7 @@ kbd {
 
     <div class="legend">
       <div class="legend-item"><strong><span class="pin">1</span> ドキュメントタブ</strong>SQL シート・テーブルエディタ・ER図をタブで並列管理できます。タブ上部のカラーラインで接続先の環境区分を判別できます。</div>
-      <div class="legend-item"><strong><span class="pin">2</span> グローバルツールバー &amp; メニュー</strong>接続設定、保護ロック、ダミー投入、データ比較、移行DDL、定義書出力、外観切替（ライト / ダーク）へ素早くアクセスできます。</div>
+      <div class="legend-item"><strong><span class="pin">2</span> グローバルツールバー &amp; メニュー</strong>接続設定、保護ロック、ダミー投入、データ比較、移行DDL、定義書出力へ素早くアクセスできます。外観（ライト / ダーク）は「表示」メニューか設定画面で切り替えます。</div>
       <div class="legend-item"><strong><span class="pin">3</span> DBツリー &amp; 左下プロパティペイン</strong>接続中DBは緑のアクセントラインとバッジで識別。<kbd>F12</kbd> でツリー表示を切替可能。テーブル選択でカラム・DDL・論理名を左下ペインに即表示します。</div>
       <div class="legend-item"><strong><span class="pin">4</span> ステータスバー &amp; SQL区切り切替</strong>右下の <code>SQL区切り : ";"</code> をクリックすると、<code>;</code>（標準）、<code>/</code>（PL/SQL）、<code>GO</code>（SQL Server）を切り替えられます。</div>
     </div>
@@ -541,6 +541,7 @@ kbd {
       <div class="legend-item"><strong>ローカル MySQL / PG の TLS 自動フォールバック</strong>Docker やローカル環境の MySQL 5.7 等で TLS ハンドシェイクに失敗した場合、自動的に非 TLS モードで再接続するため設定変更なしで繋がります。</div>
       <div class="legend-item"><strong>読み取り専用保護ロック</strong>ON にすると DB セッションを <code>READ ONLY</code> に切り替え、誤った <code>UPDATE</code> / <code>DELETE</code> / <code>DROP</code> の実行をブロックします。</div>
       <div class="legend-item"><strong>接続設定の共有 (.kiri)</strong>接続設定ダイアログ左下の「書き出し...」（またはメニュー「ファイル → 接続設定を書き出す」）で、選んだ接続を <code>.kiri</code> ファイルに保存できます。受け取った人は「読み込み...」・ファイルのダブルクリック・ウィンドウへのドラッグ&amp;ドロップで取り込めます。<strong>パスワードは含まれない</strong>ため、初回接続時に入力します（1Password の参照は含まれます）（入力ダイアログで保存も可能）。同じ名前の接続がある場合は「名前を変えて追加 / 上書き / 読み込まない」を選べます。</div>
+      <div class="legend-item"><strong>設定画面</strong>メニュー「設定...」（<code>⌘,</code>）で、外観（ライト / ダーク）、SQLエディタの文字サイズ・折り返し・タブ幅、F9 整形のキーワードの大文字 / 小文字とインデント、SQL実行のタイムアウト秒数、起動時のアップデート確認、1Password 連携をまとめて設定できます。</div>
       <div class="legend-item"><strong>1Password 連携</strong>メニュー「設定...」（<code>⌘,</code>）の「1Password」で「1Password と連携する」をオンにし、「連携を確認」で保管庫が表示されることを確かめます。そのうえで接続設定の「パスワード」右の選択を「1Password」にして、<code>op://保管庫/アイテム/password</code> 形式のシークレット参照を入力すると、接続のたびに 1Password CLI (<code>op</code>) でパスワードを読み出します（KiriSQL には保存しません）。参照は 1Password アプリでフィールドを右クリック →「シークレット参照をコピー」で取得できます。事前に 1Password CLI をインストールし、1Password アプリの「設定 → 開発者 → 1Password CLI と連携」をオンにしてください（op の場所は自動で探しますが、設定画面で指定もできます）。参照は <code>.kiri</code> にも書き出されるので、同じ保管庫を使うメンバー間でそのまま使えます。</div>
       <div class="legend-item"><strong>本番環境・WHERE なし安全ガード</strong>本番環境での更新系 SQL や、<code>WHERE</code> 句のない <code>UPDATE</code> / <code>DELETE</code>、<code>DROP</code> / <code>TRUNCATE</code> を検知すると、実行前に確認ダイアログを表示します。</div>
     </div>

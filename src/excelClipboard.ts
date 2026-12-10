@@ -176,7 +176,32 @@ export function escapeSqlStringLiteral(val: string, engine: DbEngine): string {
   return "'" + val.replace(/'/g, "''") + "'";
 }
 
-export function formatBasicSql(sql: string): string {
+/** F9 整形でキーワードとして大文字/小文字を変える語 */
+const SQL_KEYWORDS = new Set(
+  (
+    "ADD ALL ALTER AND ANY AS ASC BEGIN BETWEEN BY CASE CAST COLUMN COMMIT CONSTRAINT CREATE CROSS " +
+    "DATABASE DEFAULT DELETE DESC DISTINCT DROP ELSE END EXCEPT EXISTS EXPLAIN FALSE FOREIGN FROM FULL " +
+    "GROUP HAVING IF IN INDEX INNER INSERT INTERSECT INTO IS JOIN KEY LEFT LIKE LIMIT NOT NULL OFFSET ON " +
+    "OR ORDER OUTER PRIMARY REFERENCES REPLACE RETURNING RIGHT ROLLBACK SELECT SET TABLE THEN TO TRUE " +
+    "TRUNCATE UNION UNIQUE UPDATE USING VALUES VIEW WHEN WHERE WITH"
+  ).split(" ")
+);
+
+export interface SqlFormatOptions {
+  /** キーワードを大文字 / 小文字にするか、そのままにするか */
+  keywordCase: "upper" | "lower" | "keep";
+  /** AND / OR を下げる空白数 */
+  indentWidth: number;
+}
+
+const DEFAULT_FORMAT_OPTIONS: SqlFormatOptions = { keywordCase: "upper", indentWidth: 2 };
+
+export function formatBasicSql(sql: string, options: SqlFormatOptions = DEFAULT_FORMAT_OPTIONS): string {
+  const indent = " ".repeat(Math.min(8, Math.max(1, Math.floor(options.indentWidth) || 2)));
+  const changeCase = (word: string): string => {
+    if (options.keywordCase === "keep" || !SQL_KEYWORDS.has(word.toUpperCase())) return word;
+    return options.keywordCase === "upper" ? word.toUpperCase() : word.toLowerCase();
+  };
   const keywords = [
     "SELECT",
     "FROM",
@@ -198,10 +223,15 @@ export function formatBasicSql(sql: string): string {
   const formatSegment = (seg: string): string => {
     let out = seg;
     for (const kw of keywords) {
-      const re = new RegExp(`\\s+${kw.replace(/ /g, "\\s+")}\\b`, "gi");
-      out = out.replace(re, `\n${kw}`);
+      // 単独の JOIN は LEFT JOIN などの途中で改行しない
+      const guard = kw === "JOIN" ? "(?<!\\b(?:INNER|LEFT|RIGHT|FULL|OUTER|CROSS))" : "";
+      const re = new RegExp(`${guard}\\s+${kw.replace(/ /g, "\\s+")}\\b`, "gi");
+      // 元の綴り（大文字/小文字）は残し、間の空白だけ 1 つにそろえる
+      out = out.replace(re, (m) => `\n${m.trim().replace(/\s+/g, " ")}`);
     }
-    out = out.replace(/\s+(AND|OR)\b/gi, "\n  $1");
+    out = out.replace(/\s+(AND|OR)\b/gi, `\n${indent}$1`);
+    // 識別子の一部（t.select など）は変えない
+    out = out.replace(/(^|[^.\w$])([A-Za-z_]+)(?![\w$])/g, (_m, pre: string, w: string) => pre + changeCase(w));
     return out;
   };
   // Split into protected tokens (string literals, quoted identifiers, comments) vs raw SQL

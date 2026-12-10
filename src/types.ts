@@ -258,9 +258,38 @@ export interface OnePasswordSettings {
   cliPath: string;
 }
 
-/** アプリ全体の設定（config_dir/settings.json） */
+/** SQL エディタの表示 */
+export interface EditorSettings {
+  /** 文字サイズ (px) */
+  fontSize: number;
+  /** 右端で折り返す */
+  lineWrapping: boolean;
+  /** タブ幅（インデントの空白数） */
+  tabSize: number;
+}
+
+export type KeywordCase = "upper" | "lower" | "keep";
+
+/** SQL 整形 (F9) */
+export interface FormatSettings {
+  keywordCase: KeywordCase;
+  /** AND / OR などを下げる空白数 */
+  indentWidth: number;
+}
+
+/** アプリ全体の設定（config_dir/settings.json。外観だけは localStorage） */
 export interface AppSettings {
   onePassword: OnePasswordSettings;
+  editor: EditorSettings;
+  format: FormatSettings;
+  execution: {
+    /** 1 文あたりのタイムアウト秒数。0 なら無制限（MySQL / PostgreSQL） */
+    timeoutSecs: number;
+  };
+  updates: {
+    /** 起動時に新しいバージョンを確認する */
+    checkOnStartup: boolean;
+  };
 }
 
 /** 「連携を確認」の結果 */

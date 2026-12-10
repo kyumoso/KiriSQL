@@ -3,6 +3,7 @@ mod export;
 mod main_geometry;
 mod models;
 mod onepassword;
+mod settings;
 mod share;
 mod sql_utils;
 mod ssh;
@@ -38,13 +39,13 @@ fn write_clipboard_html(html: String, text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn load_app_settings() -> onepassword::AppSettings {
-    onepassword::load_settings()
+fn load_app_settings() -> settings::AppSettings {
+    settings::load_settings()
 }
 
 #[tauri::command]
-fn save_app_settings(settings: onepassword::AppSettings) -> Result<(), String> {
-    onepassword::save_settings(&settings)
+fn save_app_settings(settings: settings::AppSettings) -> Result<(), String> {
+    settings::save_settings(&settings)
 }
 
 #[tauri::command]
@@ -187,6 +188,7 @@ async fn execute_sql_batch(
         stop_on_error,
         rollback_on_error.unwrap_or(false),
         db::resolve_max_rows(max_rows),
+        settings::load_settings().statement_timeout(),
     )
     .await
 }

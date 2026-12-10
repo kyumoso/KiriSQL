@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -24,6 +24,7 @@ import {
 import {
   defaultHighlightStyle,
   HighlightStyle,
+  indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
 import {
@@ -42,7 +43,7 @@ import {
 import { MySQL, PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
-import type { ColumnMeta, DbEngine, SqlErrorLocation, TableMeta } from "../types";
+import type { ColumnMeta, DbEngine, EditorSettings, SqlErrorLocation, TableMeta } from "../types";
 
 const setErrorEffect = StateEffect.define<SqlErrorLocation | null>();
 
@@ -689,6 +690,20 @@ export interface SqlEditorHandle {
   triggerCompletion: () => void;
 }
 
+const DEFAULT_EDITOR_SETTINGS: EditorSettings = { fontSize: 12.5, lineWrapping: false, tabSize: 2 };
+
+/** 設定画面の「エディタ」欄（文字サイズ・折り返し・タブ幅）を CodeMirror の拡張にする */
+function editorSettingsExtension(s: EditorSettings): Extension {
+  const tab = Math.min(8, Math.max(1, Math.round(s.tabSize) || 2));
+  const size = Math.min(28, Math.max(9, Number(s.fontSize) || 12.5));
+  return [
+    EditorView.theme({ "&": { fontSize: `${size}px` } }),
+    EditorState.tabSize.of(tab),
+    indentUnit.of(" ".repeat(tab)),
+    s.lineWrapping ? EditorView.lineWrapping : [],
+  ];
+}
+
 interface SqlEditorPaneProps {
   value: string;
   engine: DbEngine;
@@ -701,6 +716,8 @@ interface SqlEditorPaneProps {
   onFormat?: () => void;
   onCursorChange: (line: number, col: number) => void;
   editorRef?: React.MutableRefObject<SqlEditorHandle | null>;
+  /** 設定画面のエディタ設定 */
+  editorSettings?: EditorSettings;
 }
 
 export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
@@ -715,6 +732,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   onFormat,
   onCursorChange,
   editorRef,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -725,6 +743,9 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   const onExecuteRef = useRef(onExecute);
   const onFormatRef = useRef(onFormat);
   const onCursorRef = useRef(onCursorChange);
+  const settingsCompartment = useRef(new Compartment()).current;
+  const editorSettingsRef = useRef(editorSettings);
+  editorSettingsRef.current = editorSettings;
   valueRef.current = value;
   tablesRef.current = tables;
   onChangeRef.current = onChange;
@@ -822,6 +843,8 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         errorDecorationField,
         runKeymap,
+        // 文字サイズ・折り返し・タブ幅（設定画面から変更。下の基本テーマには文字サイズを書かない）
+        settingsCompartment.of(editorSettingsExtension(editorSettingsRef.current)),
         EditorView.domEventHandlers({
           keydown: (e, view) => {
             if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "Space" || e.key === " ")) {
@@ -850,7 +873,6 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
           {
             "&": {
               height: "100%",
-              fontSize: "12.5px",
               fontFamily:
                 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
               backgroundColor: dark ? "#1c1f26" : "#ffffff",
@@ -939,6 +961,12 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
       viewRef.current = null;
     };
   }, [engine, dark, accentColor]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: settingsCompartment.reconfigure(editorSettingsExtension(editorSettings)),
+    });
+  }, [editorSettings, settingsCompartment]);
 
   useEffect(() => {
     const view = viewRef.current;

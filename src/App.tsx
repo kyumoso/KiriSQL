@@ -77,7 +77,11 @@ export const App: React.FC = () => (
 const Workspace: React.FC = () => {
   const setStatus = useSetStatus();
   const { themeMode, setThemeMode, dark } = useThemeMode();
-  const { settings: appSettings, saveSettings: saveAppSettings } = useAppSettings();
+  const {
+    settings: appSettings,
+    saveSettings: saveAppSettings,
+    loaded: appSettingsLoaded,
+  } = useAppSettings();
   const { profiles, sessions, connectedProfiles, connectProfile, refreshSchema, toggleReadOnly, saveProfiles } =
     useConnections();
   const tabs = useWorkspaceTabs();
@@ -86,7 +90,9 @@ const Workspace: React.FC = () => {
   const layout = useSplitLayout();
   const popups = usePopupMenus();
   const modals = useModals();
-  const { checkForUpdates, updateDialog, installUpdate, closeUpdateDialog } = useAppUpdater();
+  const { checkForUpdates, updateDialog, installUpdate, closeUpdateDialog } = useAppUpdater(
+    appSettingsLoaded ? appSettings.updates.checkOnStartup : null
+  );
   const sharing = useConnectionSharing();
   const editorRef = useRef<SqlEditorHandle | null>(null);
 
@@ -221,7 +227,7 @@ const Workspace: React.FC = () => {
   const openHelp = () => {
     api.openHelpHtml().catch((err) => setStatus(`ヘルプ起動エラー: ${String(err)}`));
   };
-  const formatActiveSql = () => updateActiveTab({ sql: formatBasicSql(activeTab.sql) });
+  const formatActiveSql = () => updateActiveTab({ sql: formatBasicSql(activeTab.sql, appSettings.format) });
 
   // ---- キーボードショートカットとネイティブメニュー ----
 
@@ -263,7 +269,6 @@ const Workspace: React.FC = () => {
         hasSession={!!activeSession}
         hasConnectedProfiles={connectedProfiles.length > 0}
         isReadOnly={!!(activeSession?.isReadOnly ?? activeProfile?.isReadOnly)}
-        themeMode={themeMode}
         docMenuOpen={popups.openMenu === "doc"}
         moreMenuOpen={popups.openMenu === "more"}
         onToggleDocMenu={() => popups.toggleMenu("doc")}
@@ -288,7 +293,6 @@ const Workspace: React.FC = () => {
         onOpenCompare={() => modals.openModal("compare")}
         onOpenDump={() => openDump(null)}
         onOpenCsv={() => modals.openModal("csv")}
-        onChangeTheme={setThemeMode}
         onToggleSidebar={layout.toggleSidebar}
         onToggleInspector={() => tree.setInspectorVisible((v) => !v)}
         onCheckUpdates={() => void checkForUpdates(false)}
@@ -427,6 +431,7 @@ const Workspace: React.FC = () => {
                     onFormat={formatActiveSql}
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
                     editorRef={editorRef}
+                    editorSettings={appSettings.editor}
                   />
                 </div>
                 <div className="h-splitter" onMouseDown={layout.startEditorSplitDrag} />
@@ -538,6 +543,9 @@ const Workspace: React.FC = () => {
       {modals.isOpen("settings") && (
         <SettingsModal
           settings={appSettings}
+          themeMode={themeMode}
+          onChangeTheme={setThemeMode}
+          onCheckUpdates={() => void checkForUpdates(false)}
           onePasswordProfileCount={profiles.filter((p) => p.onePasswordRef?.trim()).length}
           onSave={saveAppSettings}
           onClose={() => modals.closeModal("settings")}
