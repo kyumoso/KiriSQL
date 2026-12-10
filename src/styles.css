@@ -5471,6 +5471,187 @@ label.share-row:hover {
   flex-direction: row;
 }
 
+/* CSV / Excel をテーブルに取り込み */
+.imp-modal { width: 1080px; height: 720px; max-width: 96vw; max-height: 94vh; }
+.imp-label { font-size: 11.5px; color: var(--text-secondary); }
+.imp-muted { font-size: 11px; color: var(--text-secondary); font-weight: normal; }
+.imp-file { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.imp-chip {
+  display: inline-block;
+  padding: 0 5px;
+  margin-right: 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+}
+.imp-table-select { min-width: 260px; max-width: 380px; }
+.imp-paste {
+  margin: 8px 14px 0;
+  height: 96px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  padding: 6px;
+}
+.imp-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 330px 1fr;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.imp-map,
+.imp-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.imp-pane-hdr {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+.imp-warn-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--danger);
+}
+.imp-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.imp-map-list { flex: 1; overflow: auto; }
+.imp-map-row {
+  display: grid;
+  grid-template-columns: 1fr 130px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--grid-line);
+}
+.imp-map-row.warn { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.imp-map-row select {
+  height: 24px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.imp-map-col { min-width: 0; }
+.imp-col-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-col-sub {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-req {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent);
+}
+.imp-grid-wrap { flex: 1; overflow: auto; }
+.imp-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.imp-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  text-align: left;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--grid-hdr-phys);
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--border);
+}
+.imp-grid td {
+  padding: 3px 8px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+}
+.imp-grid td.null { color: var(--text-secondary); font-style: italic; }
+.imp-grid td.bad {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.imp-line {
+  color: var(--text-secondary);
+  text-align: right;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.imp-grid .imp-line { background: var(--bg-chrome); }
+.imp-result {
+  margin: 0 14px 10px;
+  border: 1px solid color-mix(in srgb, var(--logic-green) 55%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--logic-green) 8%, transparent);
+  font-size: 12px;
+}
+.imp-result.bad {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.imp-result-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-weight: 600; }
+.imp-result-head .mini-pill { margin-left: auto; }
+.imp-errors {
+  max-height: 110px;
+  overflow: auto;
+  padding: 0 10px 6px;
+  border-top: 1px solid var(--grid-line);
+}
+.imp-error-row { display: grid; grid-template-columns: 70px 1fr; gap: 8px; padding: 2px 0; font-size: 11.5px; }
+.imp-error-row .imp-line { text-align: left; }
+.conv-status.imp-locked { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); }
+
 /* ---------------------------------------------------------------- 接続一覧のフォルダ (#34) */
 .folder-ico {
   color: #c9952b;

@@ -46,6 +46,7 @@ interface Props {
   onOpenCompare: () => void;
   onOpenDump: () => void;
   onOpenCsv: () => void;
+  onOpenTableImport: () => void;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onCheckUpdates: () => void;
@@ -196,6 +197,9 @@ export function TopBar(p: Props) {
               </button>
               <button className="popup-item" onClick={menuItem(p.onOpenCsv)}>
                 <span>CSV / TSV ⇔ INSERT 文 変換...</span><span className="popup-hint">⌥⌘I</span>
+              </button>
+              <button className="popup-item" disabled={!p.hasSession} onClick={menuItem(p.onOpenTableImport)}>
+                <span>CSV / Excel をテーブルに取り込み...</span>
               </button>
               <div className="popup-sep" />
               <button className="popup-item" onClick={menuItem(p.onToggleSidebar)}>

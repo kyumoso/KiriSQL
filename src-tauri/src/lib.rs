@@ -10,6 +10,7 @@ mod snippets;
 mod sql_utils;
 mod ssh;
 mod storage;
+mod table_import;
 mod window_place;
 
 use db::AppState;
@@ -399,6 +400,39 @@ fn get_file_size(path: String) -> Result<u64, String> {
         .map_err(|e| format!("ファイル情報取得失敗: {e}"))
 }
 
+/// CSV / Excel 取り込み用にファイルを読む (CSV は文字コード判別、Excel は全シート)
+#[tauri::command]
+async fn load_import_file(path: String) -> Result<table_import::ImportSource, String> {
+    tauri::async_runtime::spawn_blocking(move || table_import::load_import_file(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 既存テーブルへ行をまとめて INSERT する (保護ロック中は拒否)
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn import_table_rows(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    job_id: String,
+    schema: String,
+    table: String,
+    columns: Vec<String>,
+    rows: Vec<Vec<Option<String>>>,
+    skip_errors: bool,
+) -> Result<table_import::ImportReport, String> {
+    table_import::import_table_rows(
+        &app, &state, &profile_id, &job_id, &schema, &table, columns, rows, skip_errors,
+    )
+    .await
+}
+
+#[tauri::command]
+fn cancel_table_import(job_id: String) {
+    table_import::cancel_import(&job_id);
+}
+
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     let bytes = fs::read(&path).map_err(|e| format!("ファイル読込失敗: {e}"))?;
@@ -633,6 +667,8 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&MenuItemBuilder::with_id("batch_run_files", "フォルダ / 大容量SQLを一括実行...").accelerator("CmdOrCtrl+Shift+O").build(app)?)
         .item(&MenuItemBuilder::with_id("save_sql", "SQLを保存...").accelerator("CmdOrCtrl+S").build(app)?)
         .separator()
+        .item(&MenuItemBuilder::with_id("import_table_data", "CSV / Excel をテーブルに取り込み...").build(app)?)
+        .separator()
         .item(&MenuItemBuilder::with_id("open_conn", "データベース接続設定...").accelerator("CmdOrCtrl+K").build(app)?)
         .item(&MenuItemBuilder::with_id("import_conn", "接続設定を読み込む (.kiri)...").build(app)?)
         .item(&MenuItemBuilder::with_id("export_conn", "接続設定を書き出す (.kiri)...").build(app)?)
@@ -764,6 +800,9 @@ pub fn run() {
             export_delimited,
             get_file_size,
             read_text_file,
+            load_import_file,
+            import_table_rows,
+            cancel_table_import,
             write_text_file,
             export_connection_file,
             read_connection_file,

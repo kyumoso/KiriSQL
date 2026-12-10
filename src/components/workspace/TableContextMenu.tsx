@@ -11,6 +11,7 @@ interface Props {
   onOpenDataDiff: () => void;
   onOpenDump: () => void;
   onOpenCsv: () => void;
+  onOpenTableImport: () => void;
 }
 
 /** DBツリーのテーブルを右クリックしたときのメニュー */
@@ -31,6 +32,7 @@ export function TableContextMenu({ menu, isFavorite, onClose, ...actions }: Prop
       <button onClick={item(actions.onOpenDummy)}>このテーブルへダミーデータ投入...</button>
       <button onClick={item(actions.onOpenDataDiff)}>テーブル間データ差分比較を開く...</button>
       <button onClick={item(actions.onOpenDump)}>このテーブルを SQLダンプ出力...</button>
+      <button onClick={item(actions.onOpenTableImport)}>このテーブルへ CSV / Excel を取り込み...</button>
       <button onClick={item(actions.onOpenCsv)}>CSV / TSV ⇔ INSERT 文 変換...</button>
     </div>
   );

@@ -4,6 +4,7 @@ import { BindParamsModal } from "./components/BindParamsModal";
 import { ConnectionModal } from "./components/ConnectionModal";
 import { ConnectionExportModal, ConnectionImportModal } from "./components/ConnectionShareModals";
 import { CsvInsertModal } from "./components/CsvInsertModal";
+import { TableImportModal } from "./components/TableImportModal";
 import { DataDiffModal } from "./components/DataDiffModal";
 import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
@@ -110,6 +111,7 @@ const Workspace: React.FC = () => {
 
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [dumpPreselect, setDumpPreselect] = useState<string | null>(null);
+  const [importPreselect, setImportPreselect] = useState<string | null>(null);
   const [dummyPreselect, setDummyPreselect] = useState<string | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
   const sqlSnippets = useSqlSnippets();
@@ -230,6 +232,15 @@ const Workspace: React.FC = () => {
     setDumpPreselect(preselect);
     modals.openModal("dump");
   };
+  /** CSV / Excel 取り込み。preselect は "schema.table" */
+  const openTableImport = (preselect: string | null) => {
+    if (!activeSession) {
+      setStatus("接続してから CSV / Excel の取り込みを開いてください。");
+      return;
+    }
+    setImportPreselect(preselect);
+    modals.openModal("tableImport");
+  };
   const openDummy = (preselect: string | null) => {
     setDummyPreselect(preselect);
     modals.openModal("dummy");
@@ -293,6 +304,7 @@ const Workspace: React.FC = () => {
       else setStatus("接続先を選択してからフォルダ/ファイル一括実行を開いてください。");
     },
     save_sql: () => files.saveSqlFile(),
+    import_table_data: () => openTableImport(null),
     open_conn: () => modals.openModal("connections"),
     import_conn: () => void sharing.pickImportFile(),
     export_conn: () => sharing.openExport(),
@@ -344,6 +356,7 @@ const Workspace: React.FC = () => {
         onOpenCompare={() => modals.openModal("compare")}
         onOpenDump={() => openDump(null)}
         onOpenCsv={() => modals.openModal("csv")}
+        onOpenTableImport={() => openTableImport(null)}
         onToggleSidebar={layout.toggleSidebar}
         onToggleInspector={() => tree.setInspectorVisible((v) => !v)}
         onCheckUpdates={() => void checkForUpdates(false)}
@@ -539,6 +552,7 @@ const Workspace: React.FC = () => {
           onOpenDataDiff={() => modals.openModal("dataDiff")}
           onOpenDump={() => openDump(ctxMenu.table.name)}
           onOpenCsv={() => modals.openModal("csv")}
+          onOpenTableImport={() => openTableImport(`${ctxMenu.table.schema}.${ctxMenu.table.name}`)}
         />
       )}
 
@@ -633,6 +647,19 @@ const Workspace: React.FC = () => {
           engine={activeProfile?.engine ?? "mysql"}
           onClose={() => modals.closeModal("csv")}
           onOpenSqlInNewTab={(sqlStr) => openSqlTab(sqlStr, "CSV_Insert")}
+          onToast={setStatus}
+        />
+      )}
+
+      {modals.isOpen("tableImport") && activeProfile && activeSession && (
+        <TableImportModal
+          profileId={activeProfile.id}
+          isReadOnly={activeReadOnly}
+          environment={activeProfile.environment}
+          engine={activeProfile.engine}
+          tables={activeSession.tables}
+          preselectTable={importPreselect}
+          onClose={() => modals.closeModal("tableImport")}
           onToast={setStatus}
         />
       )}
