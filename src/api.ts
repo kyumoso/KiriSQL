@@ -4,6 +4,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getResultRowLimit } from "./resultRowLimit";
 import type {
+  AppSettings,
+  OnePasswordCheck,
   BatchExecutionResponse,
   ConnectionProfile,
   DmlProgressEvent,
@@ -36,6 +38,12 @@ export const api = {
     getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type === "drop") cb(e.payload.paths);
     }),
+  loadAppSettings: () => invoke<AppSettings>("load_app_settings"),
+  saveAppSettings: (settings: AppSettings) =>
+    invoke<void>("save_app_settings", { settings }),
+  /** cliPath は画面で入力中の値（空なら自動で探す） */
+  checkOnePassword: (cliPath: string) =>
+    invoke<OnePasswordCheck>("check_onepassword", { cliPath }),
   loadHistory: () => invoke<HistoryEntry[]>("load_history"),
   connectDatabase: (profile: ConnectionProfile) =>
     invoke<SchemaSnapshot>("connect_database", { profile }),

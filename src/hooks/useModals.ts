@@ -11,7 +11,8 @@ export type ModalName =
   | "dataDiff"
   | "migration"
   | "dummy"
-  | "history";
+  | "history"
+  | "settings";
 
 /**
  * モーダルの開閉状態をまとめて管理する。

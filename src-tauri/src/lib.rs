@@ -2,6 +2,7 @@ mod db;
 mod export;
 mod main_geometry;
 mod models;
+mod onepassword;
 mod share;
 mod sql_utils;
 mod ssh;
@@ -34,6 +35,21 @@ fn write_clipboard_html(html: String, text: String) -> Result<(), String> {
         .expect("clipboard initialized above")
         .set_html(html, Some(text))
         .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+}
+
+#[tauri::command]
+fn load_app_settings() -> onepassword::AppSettings {
+    onepassword::load_settings()
+}
+
+#[tauri::command]
+fn save_app_settings(settings: onepassword::AppSettings) -> Result<(), String> {
+    onepassword::save_settings(&settings)
+}
+
+#[tauri::command]
+async fn check_onepassword(cli_path: String) -> Result<onepassword::OnePasswordCheck, String> {
+    onepassword::check(&cli_path).await
 }
 
 #[tauri::command]
@@ -77,11 +93,13 @@ async fn connect_database(
     state: State<'_, AppState>,
     profile: ConnectionProfile,
 ) -> Result<SchemaSnapshot, String> {
+    let profile = onepassword::resolve_profile_password(profile).await?;
     db::connect_profile(&state, profile).await
 }
 
 #[tauri::command]
 async fn test_connection(profile: ConnectionProfile) -> Result<String, String> {
+    let profile = onepassword::resolve_profile_password(profile).await?;
     db::test_connection(profile).await
 }
 
@@ -567,6 +585,8 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&PredefinedMenuItem::about(app, Some("KiriSQL について"), None)?)
         .item(&MenuItemBuilder::with_id("check_updates", "アップデートを確認...").build(app)?)
         .separator()
+        .item(&MenuItemBuilder::with_id("open_settings", "設定...").accelerator("CmdOrCtrl+,").build(app)?)
+        .separator()
         .item(&PredefinedMenuItem::hide(app, Some("KiriSQL を隠す"))?)
         .item(&PredefinedMenuItem::hide_others(app, Some("ほかを隠す"))?)
         .item(&PredefinedMenuItem::show_all(app, Some("すべてを表示"))?)
@@ -680,6 +700,9 @@ pub fn run() {
             load_history,
             connect_database,
             test_connection,
+            load_app_settings,
+            save_app_settings,
+            check_onepassword,
             cancel_sql_batch,
             disconnect_database,
             close_tab_connection,

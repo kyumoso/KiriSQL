@@ -19,6 +19,10 @@ interface ConnectionModalProps {
   onRequestImport: () => void;
   /** 接続設定を .kiri ファイルに書き出す（この画面で編集中の内容を渡す） */
   onRequestExport: (list: ConnectionProfile[], selectedIds: string[]) => void;
+  /** 環境設定で 1Password 連携がオンか（オンのときパスワード欄で取得元を選べる） */
+  onePasswordEnabled?: boolean;
+  /** 環境設定を開く（1Password の連携確認など） */
+  onOpenSettings?: () => void;
 }
 
 const COLOR_PRESETS: { key: string; label: string; hex: string | null }[] = [
@@ -54,6 +58,7 @@ const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
   allowTlsFallback: true,
   tlsMode: "noVerify",
   tlsCaFile: "",
+  onePasswordRef: "",
 });
 
 export const ConnectionModal: React.FC<ConnectionModalProps> = ({
@@ -64,6 +69,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   onConnect,
   onRequestImport,
   onRequestExport,
+  onePasswordEnabled = false,
+  onOpenSettings,
 }) => {
   const [list, setList] = useState<ConnectionProfile[]>(
     profiles.length > 0 ? profiles : [makeBlank("mysql")]
@@ -79,6 +86,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
+  // パスワードの取得元に 1Password を選んだ接続（参照を入力する前でも入力欄を出すため）
+  const [onePasswordIds, setOnePasswordIds] = useState<Set<string>>(
+    () => new Set(profiles.filter((p) => p.onePasswordRef?.trim()).map((p) => p.id))
+  );
 
   // ダイアログを開いている間に外から接続設定が変わったとき（.kiri の読み込み・保護ロック切替など）、
   // 追加・変更された接続をこの画面の一覧にも反映する
@@ -109,6 +120,26 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   // 証明書を検証する設定では、検証に失敗した接続を暗号化なしで迂回させない（バックエンドも同じ判定）
   const tlsFallbackLocked =
     tlsVerifies || (active?.environment === "prod" && !active?.useSshTunnel);
+
+  const usesOnePassword =
+    !!active?.onePasswordRef?.trim() || (!!active && onePasswordIds.has(active.id));
+  // 取得元の切替は、環境設定で 1Password 連携をオンにしたとき（または既に参照がある接続）だけ出す
+  const showPasswordSource = onePasswordEnabled || usesOnePassword;
+
+  const setPasswordSource = (source: "manual" | "onePassword") => {
+    setOnePasswordIds((prev) => {
+      const next = new Set(prev);
+      if (source === "onePassword") next.add(active.id);
+      else next.delete(active.id);
+      return next;
+    });
+    if (source === "onePassword") {
+      // 1Password から毎回読み出すので、KiriSQL 側（キーチェーン）には保存しない
+      updateActive({ password: "", savePassword: false });
+    } else {
+      updateActive({ onePasswordRef: "", savePassword: true });
+    }
+  };
 
   const updateActive = (patch: Partial<ConnectionProfile>) => {
     setList((prev) =>
@@ -538,16 +569,62 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                         />
                       </div>
                       <div>
-                        <label>パスワード</label>
-                        <input
-                          type="password"
-                          value={active.password}
-                          onChange={(e) =>
-                            updateActive({ password: e.target.value })
-                          }
-                        />
+                        <div className="pwd-label-row">
+                          <label>パスワード</label>
+                          {showPasswordSource && (
+                          <select
+                            className="pwd-source"
+                            aria-label="パスワードの取得元"
+                            value={usesOnePassword ? "onePassword" : "manual"}
+                            onChange={(e) =>
+                              setPasswordSource(e.target.value as "manual" | "onePassword")
+                            }
+                          >
+                            <option value="manual">直接入力</option>
+                            <option value="onePassword">1Password</option>
+                          </select>
+                          )}
+                        </div>
+                        {usesOnePassword ? (
+                          <input
+                            className="op-ref-input"
+                            value={active.onePasswordRef ?? ""}
+                            spellCheck={false}
+                            autoCapitalize="off"
+                            autoCorrect="off"
+                            placeholder="op://保管庫/アイテム/password"
+                            onChange={(e) =>
+                              updateActive({ onePasswordRef: e.target.value })
+                            }
+                          />
+                        ) : (
+                          <input
+                            type="password"
+                            value={active.password}
+                            onChange={(e) =>
+                              updateActive({ password: e.target.value })
+                            }
+                          />
+                        )}
                       </div>
                     </div>
+                    {usesOnePassword && (
+                      <div className="form-row">
+                        <div className="form-hint">
+                          接続のたびに 1Password CLI (op) でパスワードを読み出します（KiriSQL には保存しません）。
+                          参照は 1Password アプリでアイテムのフィールドを右クリック →「シークレット参照をコピー」で取得できます。
+                          CLI の準備や連携の確認は{" "}
+                          {onOpenSettings ? (
+                            <button type="button" className="link-btn" style={{ fontSize: "inherit" }} onClick={onOpenSettings}>
+                              設定 → 1Password
+                            </button>
+                          ) : (
+                            "設定 → 1Password"
+                          )}{" "}
+                          から行えます。
+                        </div>
+                      </div>
+                    )}
 
                     <div className="form-row">
                       <label>サーバー証明書の検証 (TLS)</label>
@@ -587,7 +664,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     )}
 
                     <div className="form-checks">
-                      <label>
+                      <label style={usesOnePassword ? { display: "none" } : undefined}>
                         <input
                           type="checkbox"
                           checked={active.savePassword}

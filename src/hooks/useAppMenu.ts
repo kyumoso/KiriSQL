@@ -17,7 +17,8 @@ export type AppMenuActionId =
   | "theme_system"
   | "theme_light"
   | "theme_dark"
-  | "check_updates";
+  | "check_updates"
+  | "open_settings";
 
 export type AppMenuActions = Record<AppMenuActionId, () => void>;
 

@@ -27,6 +27,8 @@ export interface ConnectionProfile {
   tlsMode?: TlsMode;
   /** 証明書の検証に使う CA 証明書ファイル (PEM)。空なら OS が信頼する認証局を使う */
   tlsCaFile?: string;
+  /** 1Password のシークレット参照 (op://保管庫/アイテム/フィールド)。空でなければ接続時に 1Password CLI で読み出す */
+  onePasswordRef?: string;
 }
 
 /** noVerify: 暗号化のみ（証明書は検証しない） / verify: 証明書の認証局とホスト名を検証する */
@@ -246,4 +248,24 @@ export function resolveProfileAccent(p: ConnectionProfile): string {
   if (tag.startsWith("#")) return tag;
   if (COLOR_TAG_MAP[tag]) return COLOR_TAG_MAP[tag];
   return ENV_META[p.environment]?.color ?? "#2563eb";
+}
+
+/** 環境設定画面の「1Password」欄 */
+export interface OnePasswordSettings {
+  /** 接続設定でパスワードの取得元に 1Password を選べるようにする */
+  enabled: boolean;
+  /** op 実行ファイルの場所。空なら自動で探す */
+  cliPath: string;
+}
+
+/** アプリ全体の設定（config_dir/settings.json） */
+export interface AppSettings {
+  onePassword: OnePasswordSettings;
+}
+
+/** 「連携を確認」の結果 */
+export interface OnePasswordCheck {
+  cliPath: string;
+  version: string;
+  vaults: string[];
 }

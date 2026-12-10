@@ -72,6 +72,9 @@ struct SharedConnection {
     tls_mode: TlsMode,
     #[serde(default)]
     tls_ca_file: String,
+    /// 1Password の参照はパスワードそのものではないので共有する（同じ保管庫を使うチーム向け）
+    #[serde(default)]
+    one_password_ref: String,
 }
 
 fn default_true() -> bool {
@@ -117,6 +120,7 @@ fn to_shared(p: &ConnectionProfile, home: Option<&Path>) -> SharedConnection {
         allow_tls_fallback: p.allow_tls_fallback,
         tls_mode: p.tls_mode,
         tls_ca_file: portable_home_path(&p.tls_ca_file, home),
+        one_password_ref: p.one_password_ref.clone(),
     }
 }
 
@@ -162,6 +166,7 @@ fn from_shared(c: SharedConnection) -> ConnectionProfile {
         allow_tls_fallback: c.allow_tls_fallback,
         tls_mode: c.tls_mode,
         tls_ca_file: clip(c.tls_ca_file),
+        one_password_ref: clip(c.one_password_ref),
     }
 }
 
@@ -291,6 +296,7 @@ mod tests {
             allow_tls_fallback: false,
             tls_mode: TlsMode::Verify,
             tls_ca_file: "/home/alice/certs/ca.pem".into(),
+            one_password_ref: "op://Dev/検証DB/credential".into(),
         }
     }
 
@@ -332,6 +338,7 @@ mod tests {
         assert!(!p.allow_tls_fallback);
         assert_eq!(p.tls_mode, TlsMode::Verify);
         assert_eq!(p.tls_ca_file, "~/certs/ca.pem");
+        assert_eq!(p.one_password_ref, "op://Dev/検証DB/credential");
         assert_eq!(p.password, "");
         assert!(
             !p.save_password,

@@ -88,6 +88,10 @@ pub struct ConnectionProfile {
     /// 証明書の検証に使う CA 証明書ファイル (PEM)。空なら OS が信頼する認証局を使う。
     #[serde(default)]
     pub tls_ca_file: String,
+    /// 1Password のシークレット参照 (op://保管庫/アイテム/フィールド)。
+    /// 空でなければ接続のたびに 1Password CLI でパスワードを読み出し、パスワード欄は使わない。
+    #[serde(default)]
+    pub one_password_ref: String,
 }
 
 fn default_true() -> bool {

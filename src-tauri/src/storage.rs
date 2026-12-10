@@ -303,6 +303,7 @@ fn import_legacy_swift_profiles() -> Result<Vec<ConnectionProfile>, String> {
             allow_tls_fallback: true,
             tls_mode: Default::default(),
             tls_ca_file: String::new(),
+            one_password_ref: String::new(),
         });
     }
 
