@@ -267,7 +267,12 @@ const Workspace: React.FC = () => {
   const openHelp = () => {
     api.openHelpHtml().catch((err) => setStatus(`ヘルプ起動エラー: ${String(err)}`));
   };
-  const formatActiveSql = () => updateActiveTab({ sql: formatBasicSql(activeTab.sql, appSettings.format) });
+  /** F9 / 整形ボタン / 右クリック: 選択範囲があればそこだけ、なければ全文を整形 */
+  const formatActiveSql = () => {
+    const fmt = (sql: string) => formatBasicSql(sql, appSettings.format);
+    if (editorRef.current) editorRef.current.formatSql(fmt);
+    else updateActiveTab({ sql: fmt(activeTab.sql) });
+  };
 
   // ---- キーボードショートカットとネイティブメニュー ----
 

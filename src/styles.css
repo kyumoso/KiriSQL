@@ -5151,3 +5151,35 @@ label.share-row:hover {
   white-space: pre;
 }
 .kiri-snippet-info-memo { margin-bottom: 6px; font-size: 11.5px; color: var(--text-secondary); }
+
+/* SQLエディタの右クリックメニュー */
+.sql-editor-ctx {
+  min-width: 220px;
+}
+
+.sql-editor-ctx button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.sql-editor-ctx .ctx-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.sql-editor-ctx button:hover:not(:disabled) .ctx-hint {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.sql-editor-ctx button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.sql-editor-ctx button:disabled:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
