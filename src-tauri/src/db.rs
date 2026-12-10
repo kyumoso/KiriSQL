@@ -358,6 +358,83 @@ fn update_tx_state_from_sql(sql: &str, in_tx: &mut bool) {
     }
 }
 
+/// 1 回の結果セットで画面へ送るセル文字列の合計サイズの上限。
+/// 「上限なし」でも、これを超えたらメモリ保護のため打ち切る（アプリが固まる・落ちるのを防ぐ）。
+pub const MAX_RESULT_BYTES: usize = 512 * 1024 * 1024;
+
+/// 結果セットを打ち切った理由
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RowCut {
+    /// 取得上限の件数に達した
+    Rows(usize),
+    /// セルの合計サイズが MAX_RESULT_BYTES を超えた
+    Bytes,
+}
+
+struct StreamedRows {
+    /// 1 行も返らなかったときは None（呼び出し側で describe して列名を取る）
+    columns: Option<Vec<String>>,
+    rows: Vec<Vec<Option<String>>>,
+    cut: Option<RowCut>,
+}
+
+/// 結果を 1 行ずつ受け取り、上限件数（または上限サイズ）に達したところで読むのをやめる。
+/// fetch_all は全件をメモリに載せてから切り詰めるため、巨大なテーブルでは上限を付けていても固まっていた。
+async fn stream_rows<'c, DB, X>(
+    exec: X,
+    sql: &str,
+    max_rows: Option<usize>,
+    max_bytes: usize,
+    cell: fn(&DB::Row, usize) -> Option<String>,
+) -> Result<StreamedRows, sqlx::Error>
+where
+    DB: sqlx::Database,
+    X: sqlx::Executor<'c, Database = DB>,
+    for<'q> &'q str: sqlx::Execute<'q, DB>,
+{
+    use futures_util::TryStreamExt;
+    let mut stream = exec.fetch(sql);
+    let mut columns: Option<Vec<String>> = None;
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let mut bytes: usize = 0;
+    let mut cut = None;
+    while let Some(r) = stream.try_next().await? {
+        if let Some(cap) = max_rows {
+            if rows.len() >= cap {
+                cut = Some(RowCut::Rows(cap));
+                break;
+            }
+        }
+        let ncols = r.columns().len();
+        if columns.is_none() {
+            columns = Some(r.columns().iter().map(|c| c.name().to_string()).collect());
+        }
+        let mut vals = Vec::with_capacity(ncols);
+        for i in 0..ncols {
+            let v = cell(&r, i);
+            bytes += v.as_ref().map_or(0, |s| s.len()) + std::mem::size_of::<Option<String>>();
+            vals.push(v);
+        }
+        rows.push(vals);
+        if bytes > max_bytes {
+            cut = Some(RowCut::Bytes);
+            break;
+        }
+    }
+    Ok(StreamedRows { columns, rows, cut })
+}
+
+fn streamed_status_message(n: usize, cut: Option<RowCut>, ms: f64) -> String {
+    match cut {
+        Some(RowCut::Rows(cap)) => format!("{n} 件表示（上限 {cap} 件で打ち切り / {ms:.1} ms）"),
+        Some(RowCut::Bytes) => format!(
+            "{n} 件表示（データ量が {} MB を超えたためメモリ保護で打ち切り / {ms:.1} ms）",
+            MAX_RESULT_BYTES / 1024 / 1024
+        ),
+        None => format!("{n} 件取得 ({ms:.1} ms)"),
+    }
+}
+
 async fn execute_raw_mysql(
     conn: &mut MySqlConnection,
     sql: &str,
@@ -365,55 +442,24 @@ async fn execute_raw_mysql(
 ) -> QueryResult {
     let start = Instant::now();
     if mysql_stmt_returns_rows(sql) {
-        match sqlx::Executor::fetch_all(&mut *conn, sql).await {
-            Ok(rows) => {
+        match stream_rows(&mut *conn, sql, max_rows, MAX_RESULT_BYTES, mysql_cell_to_string).await {
+            Ok(StreamedRows { columns, rows: out_rows, cut }) => {
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
-                let total_fetched = rows.len();
-                let (limit, truncated) = match max_rows {
-                    Some(cap) if total_fetched > cap => (cap, true),
-                    _ => (total_fetched, false),
-                };
-                let cols: Vec<String> = if let Some(first) = rows.first() {
-                    first
-                        .columns()
-                        .iter()
-                        .map(|c| c.name().to_string())
-                        .collect()
-                } else if let Ok(desc) = sqlx::Executor::describe(&mut *conn, sql).await {
-                    desc.columns()
-                        .iter()
-                        .map(|c| c.name().to_string())
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let mut out_rows = Vec::with_capacity(limit);
-                for r in rows.iter().take(limit) {
-                    let mut vals = Vec::with_capacity(cols.len());
-                    for i in 0..cols.len() {
-                        vals.push(mysql_cell_to_string(r, i));
-                    }
-                    out_rows.push(vals);
-                }
-                let msg = if truncated {
-                    format!(
-                        "{} 件表示（全 {} 件から上限 {} 件で打ち切り / {:.1} ms）",
-                        out_rows.len(),
-                        total_fetched,
-                        limit,
-                        ms
-                    )
-                } else {
-                    format!("{} 件取得 ({:.1} ms)", out_rows.len(), ms)
+                let cols: Vec<String> = match columns {
+                    Some(c) => c,
+                    None => match sqlx::Executor::describe(&mut *conn, sql).await {
+                        Ok(desc) => desc.columns().iter().map(|c| c.name().to_string()).collect(),
+                        Err(_) => Vec::new(),
+                    },
                 };
                 QueryResult {
+                    status_message: streamed_status_message(out_rows.len(), cut, ms),
                     columns: cols,
                     rows: out_rows,
                     affected_rows: None,
-                    status_message: msg,
                     execution_time_ms: ms,
                     is_error: false,
-                    truncated,
+                    truncated: cut.is_some(),
                 }
             }
             Err(e) => QueryResult {
@@ -481,55 +527,24 @@ async fn execute_raw_pg(
 ) -> QueryResult {
     let start = Instant::now();
     if pg_stmt_returns_rows(sql) {
-        match sqlx::Executor::fetch_all(&mut *conn, sql).await {
-            Ok(rows) => {
+        match stream_rows(&mut *conn, sql, max_rows, MAX_RESULT_BYTES, pg_cell_to_string).await {
+            Ok(StreamedRows { columns, rows: out_rows, cut }) => {
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
-                let total_fetched = rows.len();
-                let (limit, truncated) = match max_rows {
-                    Some(cap) if total_fetched > cap => (cap, true),
-                    _ => (total_fetched, false),
-                };
-                let cols: Vec<String> = if let Some(first) = rows.first() {
-                    first
-                        .columns()
-                        .iter()
-                        .map(|c| c.name().to_string())
-                        .collect()
-                } else if let Ok(desc) = sqlx::Executor::describe(&mut *conn, sql).await {
-                    desc.columns()
-                        .iter()
-                        .map(|c| c.name().to_string())
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let mut out_rows = Vec::with_capacity(limit);
-                for r in rows.iter().take(limit) {
-                    let mut vals = Vec::with_capacity(cols.len());
-                    for i in 0..cols.len() {
-                        vals.push(pg_cell_to_string(r, i));
-                    }
-                    out_rows.push(vals);
-                }
-                let msg = if truncated {
-                    format!(
-                        "{} 件表示（全 {} 件から上限 {} 件で打ち切り / {:.1} ms）",
-                        out_rows.len(),
-                        total_fetched,
-                        limit,
-                        ms
-                    )
-                } else {
-                    format!("{} 件取得 ({:.1} ms)", out_rows.len(), ms)
+                let cols: Vec<String> = match columns {
+                    Some(c) => c,
+                    None => match sqlx::Executor::describe(&mut *conn, sql).await {
+                        Ok(desc) => desc.columns().iter().map(|c| c.name().to_string()).collect(),
+                        Err(_) => Vec::new(),
+                    },
                 };
                 QueryResult {
+                    status_message: streamed_status_message(out_rows.len(), cut, ms),
                     columns: cols,
                     rows: out_rows,
                     affected_rows: None,
-                    status_message: msg,
                     execution_time_ms: ms,
                     is_error: false,
-                    truncated,
+                    truncated: cut.is_some(),
                 }
             }
             Err(e) => QueryResult {
@@ -3725,5 +3740,97 @@ mod max_rows_tests {
         assert_eq!(resolve_max_rows(None), Some(MAX_QUERY_RESULT_ROWS));
         assert_eq!(resolve_max_rows(Some(0)), None);
         assert_eq!(resolve_max_rows(Some(100_000)), Some(100_000));
+    }
+}
+
+/// 取得上限・メモリ保護での打ち切りを実 DB で確認する（KIRISQL_TEST_MYSQL_URL / KIRISQL_TEST_PG_URL が無ければスキップ）
+#[cfg(test)]
+mod stream_rows_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    const SERIES_MYSQL: &str = "WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 50000) SELECT n, REPEAT('x', 100) AS pad FROM s";
+    const SERIES_PG: &str = "SELECT n, repeat('x', 100) AS pad FROM generate_series(1, 50000) AS n";
+
+    #[tokio::test]
+    async fn mysql_stops_at_cap_and_connection_stays_usable() {
+        let Ok(url) = std::env::var("KIRISQL_TEST_MYSQL_URL") else {
+            eprintln!("KIRISQL_TEST_MYSQL_URL 未設定のためスキップ");
+            return;
+        };
+        let opts = MySqlConnectOptions::from_str(&url).unwrap();
+        let mut conn = open_fresh_tab_mysql_conn(&opts, "", false).await.expect("connect");
+        let _ = sqlx::Executor::execute(&mut conn, "SET SESSION cte_max_recursion_depth = 100000").await;
+        let _ = sqlx::Executor::execute(&mut conn, "SET SESSION max_recursive_iterations = 100000").await;
+
+        let r = execute_raw_mysql(&mut conn, SERIES_MYSQL, Some(1_000)).await;
+        assert!(!r.is_error, "{}", r.status_message);
+        assert_eq!(r.rows.len(), 1_000);
+        assert!(r.truncated);
+        assert_eq!(r.columns, vec!["n".to_string(), "pad".to_string()]);
+
+        // 途中で読むのをやめた後も、同じ接続で次のクエリが正しく動く
+        let r2 = execute_raw_mysql(&mut conn, "SELECT 42 AS x", Some(10)).await;
+        assert!(!r2.is_error, "{}", r2.status_message);
+        assert_eq!(r2.rows, vec![vec![Some("42".to_string())]]);
+
+        // ちょうど上限件数なら打ち切り扱いにしない
+        let r3 = execute_raw_mysql(&mut conn, "SELECT 1 UNION ALL SELECT 2", Some(2)).await;
+        assert_eq!(r3.rows.len(), 2);
+        assert!(!r3.truncated);
+
+        // 0 行でも列名が取れる
+        let r4 = execute_raw_mysql(&mut conn, "SELECT 1 AS a FROM DUAL WHERE 1 = 0", None).await;
+        assert!(!r4.is_error, "{}", r4.status_message);
+        assert_eq!(r4.columns, vec!["a".to_string()]);
+
+        // メモリ保護の打ち切り（サイズ上限を小さくして確認）
+        let s = stream_rows(&mut conn, SERIES_MYSQL, None, 100_000, mysql_cell_to_string)
+            .await
+            .unwrap();
+        assert_eq!(s.cut, Some(RowCut::Bytes));
+        assert!(s.rows.len() < 50_000);
+        let r5 = execute_raw_mysql(&mut conn, "SELECT 7", None).await;
+        assert_eq!(r5.rows, vec![vec![Some("7".to_string())]]);
+    }
+
+    #[tokio::test]
+    async fn pg_stops_at_cap_and_connection_stays_usable() {
+        let Ok(url) = std::env::var("KIRISQL_TEST_PG_URL") else {
+            eprintln!("KIRISQL_TEST_PG_URL 未設定のためスキップ");
+            return;
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let mut conn = open_fresh_tab_pg_conn(&opts, "", false).await.expect("connect");
+
+        let r = execute_raw_pg(&mut conn, SERIES_PG, Some(1_000)).await;
+        assert!(!r.is_error, "{}", r.status_message);
+        assert_eq!(r.rows.len(), 1_000);
+        assert!(r.truncated);
+
+        let r2 = execute_raw_pg(&mut conn, "SELECT 42 AS x", Some(10)).await;
+        assert!(!r2.is_error, "{}", r2.status_message);
+        assert_eq!(r2.rows, vec![vec![Some("42".to_string())]]);
+
+        let r3 = execute_raw_pg(&mut conn, "SELECT 1 UNION ALL SELECT 2", Some(2)).await;
+        assert_eq!(r3.rows.len(), 2);
+        assert!(!r3.truncated);
+
+        let r4 = execute_raw_pg(&mut conn, "SELECT 1 AS a WHERE false", None).await;
+        assert!(!r4.is_error, "{}", r4.status_message);
+        assert_eq!(r4.columns, vec!["a".to_string()]);
+
+        let s = stream_rows(&mut conn, SERIES_PG, None, 100_000, pg_cell_to_string).await.unwrap();
+        assert_eq!(s.cut, Some(RowCut::Bytes));
+        let r5 = execute_raw_pg(&mut conn, "SELECT 7", None).await;
+        assert_eq!(r5.rows, vec![vec![Some("7".to_string())]]);
+
+        // 取り出し途中で止めた後のトランザクションも正しく動く
+        let b = execute_raw_pg(&mut conn, "BEGIN", None).await;
+        assert!(!b.is_error);
+        let r6 = execute_raw_pg(&mut conn, SERIES_PG, Some(5)).await;
+        assert_eq!(r6.rows.len(), 5);
+        let c = execute_raw_pg(&mut conn, "COMMIT", None).await;
+        assert!(!c.is_error, "{}", c.status_message);
     }
 }
