@@ -3,8 +3,10 @@ mod export;
 mod main_geometry;
 mod models;
 mod onepassword;
+mod processes;
 mod settings;
 mod share;
+mod snippets;
 mod sql_utils;
 mod ssh;
 mod storage;
@@ -83,6 +85,16 @@ fn read_connection_file(path: String) -> Result<Vec<ConnectionProfile>, String> 
 #[tauri::command]
 fn take_pending_open_files(pending: State<'_, share::PendingOpenFiles>) -> Vec<String> {
     pending.take()
+}
+
+#[tauri::command]
+fn load_snippets() -> Vec<snippets::SqlSnippet> {
+    snippets::load_snippets()
+}
+
+#[tauri::command]
+fn save_snippets(snippets: Vec<snippets::SqlSnippet>) -> Result<(), String> {
+    snippets::save_snippets(&snippets)
 }
 
 #[tauri::command]
@@ -291,8 +303,27 @@ async fn execute_explain(
     state: State<'_, AppState>,
     profile_id: String,
     sql: String,
-) -> Result<models::QueryResult, String> {
+) -> Result<models::ExplainResult, String> {
     db::execute_explain(&state, &profile_id, &sql).await
+}
+
+#[tauri::command]
+async fn list_server_processes(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<models::ServerProcessList, String> {
+    processes::list_server_processes(&state, &profile_id).await
+}
+
+/// terminate = false: 実行中のクエリだけ止める / true: 接続ごと切断する
+#[tauri::command]
+async fn kill_server_process(
+    state: State<'_, AppState>,
+    profile_id: String,
+    process_id: i64,
+    terminate: bool,
+) -> Result<String, String> {
+    processes::kill_server_process(&state, &profile_id, process_id, terminate).await
 }
 
 #[tauri::command]
@@ -653,6 +684,9 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&PredefinedMenuItem::copy(app, Some("コピー"))?)
         .item(&PredefinedMenuItem::paste(app, Some("ペースト"))?)
         .item(&PredefinedMenuItem::select_all(app, Some("すべてを選択"))?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("open_snippets", "よく使うSQL (スニペット)...").accelerator("CmdOrCtrl+J").build(app)?)
+        .item(&MenuItemBuilder::with_id("save_snippet", "エディタのSQLをスニペットに保存...").accelerator("CmdOrCtrl+Shift+J").build(app)?)
         .build()?;
 
     let view_menu = SubmenuBuilder::new(app, "表示")
@@ -736,6 +770,8 @@ pub fn run() {
             import_legacy_profiles,
             save_profiles,
             load_history,
+            load_snippets,
+            save_snippets,
             connect_database,
             test_connection,
             load_app_settings,
@@ -755,6 +791,8 @@ pub fn run() {
             cancel_file_batch,
             execute_dml_batch,
             execute_explain,
+            list_server_processes,
+            kill_server_process,
             generate_sql_dump,
             export_xlsx,
             export_schema_doc_xlsx,

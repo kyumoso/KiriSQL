@@ -24,7 +24,7 @@ export interface ImportResult {
   skipped: number;
 }
 
-/** 共有ファイルに載る項目（パスワード関連と id 以外）が同じか */
+/** 共有ファイルに載る項目（パスワード関連と id 以外）が同じか。フォルダは並べ方なので比べない */
 export function sameSharedSettings(a: ConnectionProfile, b: ConnectionProfile): boolean {
   return (
     a.name === b.name &&
@@ -125,8 +125,13 @@ export function applyImport(
 
 /** 書き出しファイル名の初期値 */
 export function defaultExportFileName(selected: ConnectionProfile[]): string {
+  // 複数の接続が全部同じフォルダなら、フォルダ名をファイル名にする
+  const folders = new Set(selected.map((p) => (p.folder ?? "").trim()));
+  const onlyFolder = selected.length > 1 && folders.size === 1 ? [...folders][0] : "";
   const base =
-    selected.length === 1 ? selected[0].name.trim() || "接続設定" : `KiriSQL接続設定_${selected.length}件`;
+    selected.length === 1
+      ? selected[0].name.trim() || "接続設定"
+      : onlyFolder || `KiriSQL接続設定_${selected.length}件`;
   // ファイル名に使えない文字を置き換える
   return `${base.replace(/[\\/:*?"<>|]/g, "_")}.kiri`;
 }

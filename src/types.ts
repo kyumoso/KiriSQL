@@ -29,6 +29,8 @@ export interface ConnectionProfile {
   tlsCaFile?: string;
   /** 1Password のシークレット参照 (op://保管庫/アイテム/フィールド)。空でなければ接続時に 1Password CLI で読み出す */
   onePasswordRef?: string;
+  /** 接続一覧で入れるフォルダ名。空・未設定ならフォルダに入れない */
+  folder?: string;
 }
 
 /** noVerify: 暗号化のみ（証明書は検証しない） / verify: 証明書の認証局とホスト名を検証する */
@@ -97,6 +99,12 @@ export interface QueryResult {
   executionTimeMs: number;
   isError: boolean;
   truncated?: boolean;
+}
+
+/** EXPLAIN の結果。MySQL / PostgreSQL では JSON 形式の実行計画も付く（ツリー表示用） */
+export interface ExplainResult extends QueryResult {
+  planFormat?: "mysql" | "postgresql" | null;
+  planJson?: string | null;
 }
 
 export interface SqlErrorLocation {
@@ -193,6 +201,18 @@ export interface DmlProgressEvent {
   totalCount: number;
   preview: string;
   done: boolean;
+}
+
+/** ユーザーが保存した「よく使うSQL」（config_dir/snippets.json） */
+export interface SqlSnippet {
+  id: string;
+  /** 一覧と補完に出る名前 */
+  name: string;
+  /** 補足メモ（任意） */
+  description: string;
+  sql: string;
+  /** 最終更新（UNIX ミリ秒） */
+  updatedAt: number;
 }
 
 export interface HistoryEntry {
@@ -366,4 +386,30 @@ export interface ImportProgressEvent {
   processed: number;
   total: number;
   failed: number;
+}
+
+/** サーバー上の接続（MySQL: PROCESSLIST / PostgreSQL: pg_stat_activity の1行） */
+export interface ServerProcess {
+  /** MySQL: 接続ID / PostgreSQL: PID */
+  id: number;
+  user: string;
+  host: string;
+  database: string | null;
+  /** MySQL: Command (Query / Sleep …) / PostgreSQL: state (active / idle …) */
+  command: string;
+  /** MySQL: State / PostgreSQL: 待機イベント */
+  state: string | null;
+  timeSec: number | null;
+  query: string | null;
+  application: string | null;
+  isIdle: boolean;
+  /** 一覧の取得に使った接続そのもの */
+  isSelf: boolean;
+  /** このアプリのタブ接続なら、そのタブID */
+  tabId: string | null;
+}
+
+export interface ServerProcessList {
+  processes: ServerProcess[];
+  isReadOnly: boolean;
 }

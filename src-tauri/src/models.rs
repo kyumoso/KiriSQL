@@ -92,6 +92,9 @@ pub struct ConnectionProfile {
     /// 空でなければ接続のたびに 1Password CLI でパスワードを読み出し、パスワード欄は使わない。
     #[serde(default)]
     pub one_password_ref: String,
+    /// 接続一覧で入れるフォルダ名。空ならフォルダに入れない（一覧の直下）。
+    #[serde(default)]
+    pub folder: String,
 }
 
 fn default_true() -> bool {
@@ -179,6 +182,20 @@ pub struct QueryResult {
     pub is_error: bool,
     #[serde(default)]
     pub truncated: bool,
+}
+
+/// EXPLAIN の結果。従来の表形式に加えて、MySQL / PostgreSQL では JSON 形式の実行計画も返す
+/// （フロントエンドでツリー表示に使う）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplainResult {
+    #[serde(flatten)]
+    pub result: QueryResult,
+    /// "mysql" | "postgresql"。JSON 計画が取れなかった場合は None
+    #[serde(default)]
+    pub plan_format: Option<String>,
+    #[serde(default)]
+    pub plan_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -324,4 +341,38 @@ pub struct XlsxSheetInput {
     pub columns: Vec<String>,
     pub logical_headers: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
+}
+
+/// サーバー上の接続（MySQL: PROCESSLIST の1行 / PostgreSQL: pg_stat_activity の1行）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerProcess {
+    /// MySQL: 接続ID / PostgreSQL: PID
+    pub id: i64,
+    pub user: String,
+    pub host: String,
+    pub database: Option<String>,
+    /// MySQL: Command 列 (Query / Sleep ...) / PostgreSQL: state (active / idle ...)
+    pub command: String,
+    /// MySQL: State 列 / PostgreSQL: 待機イベント
+    pub state: Option<String>,
+    /// 今の状態になってからの秒数
+    pub time_sec: Option<i64>,
+    pub query: Option<String>,
+    /// PostgreSQL: application_name
+    pub application: Option<String>,
+    /// 何もしていない接続（MySQL: Sleep / PostgreSQL: idle）
+    pub is_idle: bool,
+    /// 一覧の取得に使った接続そのもの
+    pub is_self: bool,
+    /// このアプリのタブ接続なら、そのタブID
+    pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerProcessList {
+    pub processes: Vec<ServerProcess>,
+    /// 取得時点の保護ロック状態（ON なら停止ボタンを出さない）
+    pub is_read_only: bool,
 }

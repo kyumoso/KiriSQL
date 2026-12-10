@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import ExplainPlanView from "./ExplainPlanView";
 import {
   formatResultRowLimit,
   RESULT_ROW_LIMIT_CHOICES,
@@ -46,6 +47,7 @@ function loadCopyFormat(): ExtractorId {
 import type {
   BatchStatementItem,
   DbEngine,
+  ExplainResult,
   QueryResult,
   SqlProgressEvent,
   TableMeta,
@@ -95,7 +97,7 @@ interface ResultPaneProps {
   externalSearchQuery?: string;
   primaryKeyColumns?: string[];
   notNullColumns?: string[];
-  explainResult?: QueryResult | null;
+  explainResult?: ExplainResult | null;
   onRequestExplain?: () => void;
   onRollbackTx?: () => void;
   onCancelExecution?: () => void;
@@ -1067,7 +1069,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                 selectionStats ? `  |  ${selectionStats}` : ""
               }`
             : activeTab === sheets.length + 1
-            ? "EXPLAIN 実行計画 (赤: 全表走査 / 橙: ソート・一時テーブル / 緑: インデックス使用)"
+            ? "EXPLAIN 実行計画 (赤: 全表走査 / 橙: ソート・一時テーブル / 緑: インデックス使用 / バー: 重さ)"
             : hasError
             ? "エラーが発生しました"
             : "SQL実行メッセージ・処理時間ログ"}
@@ -1695,7 +1697,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             </table>
           </div>
         ) : activeTab === sheets.length + 1 ? (
-          <div className="grid-scroll">
+          <div className={explainResult && !explainResult.isError ? "explain-host" : "grid-scroll"}>
             {!explainResult ? (
               <pre className="message-log">
                 ツールバーの「? (EXPLAIN)」ボタンまたはこの「実行計画」タブをクリックすると、現在のSQLの実行計画を表示します。
@@ -1703,66 +1705,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             ) : explainResult.isError ? (
               <pre className="message-log">{explainResult.statusMessage}</pre>
             ) : (
-              <table className="kiri-grid">
-                <thead>
-                  <tr>
-                    <th className="row-num-th">No</th>
-                    {explainResult.columns.map((c, idx) => (
-                      <th key={idx}>
-                        <div className="th-phys">{c}</div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {explainResult.rows.map((row, rIdx) => {
-                    const rowText = row.map((v) => v ?? "").join(" ");
-                    const isFullScan =
-                      /\bALL\b|Seq Scan|SCAN TABLE/i.test(rowText);
-                    const isSortOrTemp =
-                      /Using filesort|Using temporary/i.test(rowText);
-                    return (
-                      <tr
-                        key={rIdx}
-                        className={
-                          isFullScan
-                            ? "explain-row-warn"
-                            : isSortOrTemp
-                            ? "explain-row-note"
-                            : ""
-                        }
-                      >
-                        <td className="row-num-td">{rIdx + 1}</td>
-                        {row.map((val, cIdx) => {
-                          const colLow = (explainResult.columns[cIdx] ?? "").toLowerCase();
-                          const vStr = val ?? "(NULL)";
-                          const isBadCell =
-                            (colLow === "type" && /^ALL$/i.test(vStr)) ||
-                            /Seq Scan|SCAN TABLE/i.test(vStr);
-                          const isWarnCell =
-                            /Using filesort|Using temporary/i.test(vStr);
-                          const isGoodCell =
-                            colLow === "type" &&
-                            /^(const|eq_ref|ref|range|index)$/i.test(vStr);
-                          return (
-                            <td key={cIdx} className={val === null ? "cell-null" : ""}>
-                              {isBadCell ? (
-                                <span className="explain-badge bad">{vStr}</span>
-                              ) : isWarnCell ? (
-                                <span className="explain-badge warn">{vStr}</span>
-                              ) : isGoodCell ? (
-                                <span className="explain-badge good">{vStr}</span>
-                              ) : (
-                                vStr
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <ExplainPlanView result={explainResult} />
             )}
           </div>
         ) : (

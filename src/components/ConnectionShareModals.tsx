@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { Download, FileUp, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Download, FileUp, Folder, X } from "lucide-react";
 import { api } from "../api";
 import {
   applyImport,
@@ -9,6 +9,7 @@ import {
   type ImportPlanRow,
   type ImportResult,
 } from "../connectionShare";
+import { folderOf, getFolderOrder, groupProfilesByFolder } from "../connectionFolders";
 import type { ConnectionProfile } from "../types";
 import { ProfileBadge } from "./ProfileBadge";
 
@@ -21,11 +22,19 @@ const endpointOf = (p: ConnectionProfile) =>
     : `${p.host}:${p.port || (p.engine === "postgresql" ? 5432 : 3306)}${p.database ? ` / ${p.database}` : ""}`;
 
 /** 一覧の1行（色・環境タグ・名前・接続先） */
-const ProfileSummary: React.FC<{ profile: ConnectionProfile }> = ({ profile: p }) => (
+const ProfileSummary: React.FC<{ profile: ConnectionProfile; showFolder?: boolean }> = ({
+  profile: p,
+  showFolder,
+}) => (
   <div className="share-row-main">
     <div className="share-row-top">
       <ProfileBadge profile={p} />
       <span className="share-row-name">{p.name || "(無題)"}</span>
+      {showFolder && folderOf(p) && (
+        <span className="share-tag share-folder-tag" title="フォルダ">
+          <Folder size={10} /> {folderOf(p)}
+        </span>
+      )}
       {p.isReadOnly && <span className="share-tag">保護ロック</span>}
       {p.useSshTunnel && <span className="share-tag">SSH</span>}
     </div>
@@ -35,6 +44,19 @@ const ProfileSummary: React.FC<{ profile: ConnectionProfile }> = ({ profile: p }
     </div>
   </div>
 );
+
+/** 一部だけ選ばれているときに「－」を表示するチェックボックス */
+const TriCheckbox: React.FC<{ checked: boolean; indeterminate: boolean; onChange: (v: boolean) => void }> = ({
+  checked,
+  indeterminate,
+  onChange,
+}) => {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return <input ref={ref} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+};
 
 // ---------------------------------------------------------------- 書き出し
 
@@ -62,6 +84,26 @@ export const ConnectionExportModal: React.FC<ExportProps> = ({
   const [busy, setBusy] = useState(false);
   const selected = profiles.filter((p) => checked[p.id]);
   const allChecked = profiles.length > 0 && selected.length === profiles.length;
+  const groups = useMemo(() => {
+    const g = groupProfilesByFolder(profiles, getFolderOrder());
+    return { folders: g.folders.filter((f) => f.profiles.length > 0), ungrouped: g.ungrouped };
+  }, [profiles]);
+  const setMany = (list: ConnectionProfile[], v: boolean) =>
+    setChecked((prev) => {
+      const next = { ...prev };
+      for (const p of list) next[p.id] = v;
+      return next;
+    });
+  const renderRow = (p: ConnectionProfile) => (
+    <label key={p.id} className={`share-row ${checked[p.id] ? "checked" : ""}`}>
+      <input
+        type="checkbox"
+        checked={!!checked[p.id]}
+        onChange={(e) => setChecked((prev) => ({ ...prev, [p.id]: e.target.checked }))}
+      />
+      <ProfileSummary profile={p} />
+    </label>
+  );
 
   const handleExport = async () => {
     if (selected.length === 0) return;
@@ -110,19 +152,30 @@ export const ConnectionExportModal: React.FC<ExportProps> = ({
           </div>
           <div className="share-list">
             {profiles.length === 0 && <div className="share-empty">保存済みの接続がありません。</div>}
-            {profiles.map((p) => (
-              <label key={p.id} className={`share-row ${checked[p.id] ? "checked" : ""}`}>
-                <input
-                  type="checkbox"
-                  checked={!!checked[p.id]}
-                  onChange={(e) => setChecked((prev) => ({ ...prev, [p.id]: e.target.checked }))}
-                />
-                <ProfileSummary profile={p} />
-              </label>
-            ))}
+            {groups.folders.map((f) => {
+              const n = f.profiles.filter((p) => checked[p.id]).length;
+              return (
+                <div key={`f:${f.name}`} className="share-folder">
+                  <label className={`share-folder-row ${n > 0 ? "checked" : ""}`}>
+                    <TriCheckbox
+                      checked={n === f.profiles.length}
+                      indeterminate={n > 0 && n < f.profiles.length}
+                      onChange={(v) => setMany(f.profiles, v)}
+                    />
+                    <Folder size={13} className="folder-ico" />
+                    <span className="share-folder-name">{f.name}</span>
+                    <span className="share-count">
+                      {n} / {f.profiles.length}
+                    </span>
+                  </label>
+                  {f.profiles.map(renderRow)}
+                </div>
+              );
+            })}
+            {groups.ungrouped.map(renderRow)}
           </div>
           <p className="share-note">
-            ホスト・ポート・DB名・ユーザー名・SSH踏み台・環境タグ・保護ロックなどを書き出します。
+            ホスト・ポート・DB名・ユーザー名・SSH踏み台・環境タグ・保護ロック・フォルダなどを書き出します。
             <strong>パスワードは含まれません。</strong>受け取った人は初回接続時に入力します。
           </p>
         </div>
@@ -204,7 +257,7 @@ export const ConnectionImportModal: React.FC<ImportProps> = ({
           <div className="share-list">
             {rows.map((r, idx) => (
               <div key={`${r.incoming.id}-${idx}`} className={`share-row ${r.action === "skip" ? "skipped" : ""}`}>
-                <ProfileSummary profile={r.incoming} />
+                <ProfileSummary profile={r.incoming} showFolder />
                 <div className="share-row-side">
                   <select
                     value={r.action}

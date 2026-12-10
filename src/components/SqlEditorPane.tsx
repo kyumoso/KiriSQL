@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -19,7 +19,10 @@ import {
   indentMore,
   indentWithTab,
   redo,
+  redoDepth,
+  selectAll,
   undo,
+  undoDepth,
 } from "@codemirror/commands";
 import {
   defaultHighlightStyle,
@@ -34,6 +37,7 @@ import {
   completionStatus,
   currentCompletions,
   moveCompletionSelection,
+  snippet,
   snippetCompletion,
   startCompletion,
   type Completion,
@@ -43,7 +47,10 @@ import {
 import { MySQL, PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
-import type { ColumnMeta, DbEngine, EditorSettings, SqlErrorLocation, TableMeta } from "../types";
+import type { ColumnMeta, DbEngine, EditorSettings, SqlErrorLocation, SqlSnippet, TableMeta } from "../types";
+import { hasSnippetPlaceholders, snippetPreviewLine } from "../sqlSnippets";
+import { computeFormatChange } from "../sqlEditorFormat";
+import { SqlEditorContextMenu, type EditorMenuEntry } from "./SqlEditorContextMenu";
 
 const setErrorEffect = StateEffect.define<SqlErrorLocation | null>();
 
@@ -328,7 +335,39 @@ function toggleSqlLineComment(view: EditorView): boolean {
   return true;
 }
 
-function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]>) {
+/** 補完候補の説明欄に出す、スニペットの SQL 全文 */
+function snippetInfo(sn: SqlSnippet) {
+  return () => {
+    const wrap = document.createElement("div");
+    wrap.className = "kiri-snippet-info";
+    if (sn.description) {
+      const memo = document.createElement("div");
+      memo.className = "kiri-snippet-info-memo";
+      memo.textContent = sn.description;
+      wrap.appendChild(memo);
+    }
+    const pre = document.createElement("pre");
+    pre.textContent = sn.sql.length > 2000 ? `${sn.sql.slice(0, 2000)}\n…` : sn.sql;
+    wrap.appendChild(pre);
+    return wrap;
+  };
+}
+
+/** ユーザーのスニペットを補完候補にする。`${…}` があれば Tab で移動できる入力欄として挿入 */
+function userSnippetCompletion(sn: SqlSnippet): Completion {
+  const base = {
+    label: sn.name,
+    type: "kiri-usersnippet",
+    detail: sn.description ? `スニペット · ${sn.description}` : `スニペット · ${snippetPreviewLine(sn.sql)}`,
+    info: snippetInfo(sn),
+  };
+  return hasSnippetPlaceholders(sn.sql) ? snippetCompletion(sn.sql, base) : { ...base, apply: sn.sql };
+}
+
+function buildKiriCompletionSource(
+  tablesRef: React.MutableRefObject<TableMeta[]>,
+  snippetsRef: React.MutableRefObject<SqlSnippet[]>
+) {
   return (context: CompletionContext): CompletionResult | null => {
     try {
       const tables = tablesRef.current;
@@ -636,6 +675,16 @@ function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]
       }
     }
 
+    // Context F0: ユーザーが保存した「よく使うSQL」（名前・メモであいまい検索。組み込みテンプレより上に出す）
+    if (!isTableClause && !isAfterOperator) {
+      for (const sn of snippetsRef.current) {
+        const sc = fuzzyScore(typed, sn.name, sn.description);
+        if (typed && sc === 0) continue;
+        if (!typed && isColumnClause && refs.length > 0) continue;
+        pushUnique(`us:${sn.id}`, 200 + sc, userSnippetCompletion(sn));
+      }
+    }
+
     // Context F: SQL Functions & Snippets
     if (!isTableClause) {
       for (const sn of SQL_SNIPPETS) {
@@ -681,6 +730,10 @@ function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]
 export interface SqlEditorHandle {
   getSelection: () => { start: number; end: number };
   insertAtCursor: (text: string) => void;
+  /** スニペットを挿入（`${…}` は Tab で移動できる入力欄になる） */
+  insertSnippet: (sql: string) => void;
+  /** エディタの現在の全文 */
+  getText: () => string;
   focus: () => void;
   undo: () => void;
   redo: () => void;
@@ -688,6 +741,27 @@ export interface SqlEditorHandle {
   indent: () => void;
   outdent: () => void;
   triggerCompletion: () => void;
+  /** 選択範囲があればそこだけ、なければ全文を整形する。変化したら true */
+  formatSql: (format: (sql: string) => string) => boolean;
+}
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+/** 右クリックメニューに出すショートカット表記 (例: "Mod-Enter" → ⌘↩ / Ctrl+Enter) */
+function keyHint(key: string): string {
+  const parts = key.split("-");
+  if (IS_MAC) {
+    const map: Record<string, string> = { Mod: "⌘", Shift: "⇧", Alt: "⌥", Enter: "↩" };
+    return parts.map((p) => map[p] ?? p.toUpperCase()).join("");
+  }
+  return parts.map((p) => (p === "Mod" ? "Ctrl" : p.length === 1 ? p.toUpperCase() : p)).join("+");
+}
+
+interface EditorMenuState {
+  x: number;
+  y: number;
+  hasSelection: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 const DEFAULT_EDITOR_SETTINGS: EditorSettings = { fontSize: 12.5, lineWrapping: false, tabSize: 2 };
@@ -718,7 +792,11 @@ interface SqlEditorPaneProps {
   editorRef?: React.MutableRefObject<SqlEditorHandle | null>;
   /** 設定画面のエディタ設定 */
   editorSettings?: EditorSettings;
+  /** よく使うSQL（補完候補に出す） */
+  snippets?: SqlSnippet[];
 }
+
+const NO_SNIPPETS: SqlSnippet[] = [];
 
 export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   value,
@@ -733,7 +811,10 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   onCursorChange,
   editorRef,
   editorSettings = DEFAULT_EDITOR_SETTINGS,
+  snippets = NO_SNIPPETS,
 }) => {
+  const snippetsRef = useRef(snippets);
+  snippetsRef.current = snippets;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const valueRef = useRef(value);
@@ -743,6 +824,8 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   const onExecuteRef = useRef(onExecute);
   const onFormatRef = useRef(onFormat);
   const onCursorRef = useRef(onCursorChange);
+  const [menu, setMenu] = useState<EditorMenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const settingsCompartment = useRef(new Compartment()).current;
   const editorSettingsRef = useRef(editorSettings);
   editorSettingsRef.current = editorSettings;
@@ -757,7 +840,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
     if (!hostRef.current) return;
     const dialect =
       engine === "postgresql" ? PostgreSQL : engine === "sqlite" ? SQLite : MySQL;
-    const kiriSource = buildKiriCompletionSource(tablesRef);
+    const kiriSource = buildKiriCompletionSource(tablesRef, snippetsRef);
 
     const runKeymap = keymap.of([
       {
@@ -846,6 +929,25 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
         // 文字サイズ・折り返し・タブ幅（設定画面から変更。下の基本テーマには文字サイズを書かない）
         settingsCompartment.of(editorSettingsExtension(editorSettingsRef.current)),
         EditorView.domEventHandlers({
+          contextmenu: (e, view) => {
+            e.preventDefault();
+            // 選択範囲の外を右クリックしたらカーソルをそこへ移す（選択範囲の中なら選択を残す）
+            const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+            const sel = view.state.selection.main;
+            if (pos !== null && (sel.empty || pos < sel.from || pos > sel.to)) {
+              view.dispatch({ selection: { anchor: pos } });
+            }
+            view.focus();
+            const st = view.state;
+            setMenu({
+              x: e.clientX,
+              y: e.clientY,
+              hasSelection: !st.selection.main.empty,
+              canUndo: undoDepth(st) > 0,
+              canRedo: redoDepth(st) > 0,
+            });
+            return true;
+          },
           keydown: (e, view) => {
             if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "Space" || e.key === " ")) {
               e.preventDefault();
@@ -928,6 +1030,20 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
           });
           view.focus();
         },
+        insertSnippet: (sqlText: string) => {
+          const sel = view.state.selection.main;
+          if (hasSnippetPlaceholders(sqlText)) {
+            // `${…}` を Tab で順に移動できる入力欄として挿入
+            snippet(sqlText)(view, null, sel.from, sel.to);
+          } else {
+            view.dispatch({
+              changes: { from: sel.from, to: sel.to, insert: sqlText },
+              selection: { anchor: sel.from + sqlText.length },
+            });
+          }
+          view.focus();
+        },
+        getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
         undo: () => {
           undo(view);
@@ -952,6 +1068,22 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
         triggerCompletion: () => {
           view.focus();
           startCompletion(view);
+        },
+        formatSql: (format) => {
+          const sel = view.state.selection.main;
+          const change = computeFormatChange(view.state.doc.toString(), sel.from, sel.to, format);
+          if (!change) return false;
+          view.dispatch({
+            changes: change,
+            // 選択範囲を整形したときは整形後の範囲を選択したままにする
+            selection: sel.empty
+              ? { anchor: Math.min(sel.head, change.insert.length) }
+              : { anchor: change.from, head: change.from + change.insert.length },
+            scrollIntoView: true,
+            userEvent: "input.format",
+          });
+          view.focus();
+          return true;
         },
       };
     }
@@ -997,6 +1129,118 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
     }
   }, [errorLocation]);
 
+  /** 右クリックメニューの項目。押された時点のエディタ状態で動かす */
+  const buildMenuItems = (m: EditorMenuState): EditorMenuEntry[] => {
+    const withView = (fn: (view: EditorView) => void) => () => {
+      const view = viewRef.current;
+      if (!view) return;
+      fn(view);
+      view.focus();
+    };
+    const selectedText = (view: EditorView) => {
+      const sel = view.state.selection.main;
+      return view.state.sliceDoc(sel.from, sel.to);
+    };
+    const replaceSelection = (view: EditorView, text: string, keepSelected: boolean) => {
+      const sel = view.state.selection.main;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: text },
+        selection: keepSelected
+          ? { anchor: sel.from, head: sel.from + text.length }
+          : { anchor: sel.from + text.length },
+        scrollIntoView: true,
+      });
+    };
+    return [
+      {
+        label: m.hasSelection ? "選択範囲を実行" : "実行",
+        hint: keyHint("Mod-Enter"),
+        run: () => onExecuteRef.current(),
+      },
+      null,
+      {
+        label: "切り取り",
+        hint: keyHint("Mod-X"),
+        disabled: !m.hasSelection,
+        run: withView((view) => {
+          const text = selectedText(view);
+          void navigator.clipboard.writeText(text).then(
+            () => replaceSelection(view, "", false),
+            () => {}
+          );
+        }),
+      },
+      {
+        label: "コピー",
+        hint: keyHint("Mod-C"),
+        disabled: !m.hasSelection,
+        run: withView((view) => {
+          void navigator.clipboard.writeText(selectedText(view)).catch(() => {});
+        }),
+      },
+      {
+        label: "貼り付け",
+        hint: keyHint("Mod-V"),
+        run: withView((view) => {
+          void navigator.clipboard
+            .readText()
+            .then((txt) => {
+              if (txt) replaceSelection(view, txt, false);
+            })
+            .catch(() => {});
+        }),
+      },
+      {
+        label: "すべて選択",
+        hint: keyHint("Mod-A"),
+        run: withView((view) => {
+          selectAll(view);
+        }),
+      },
+      null,
+      {
+        label: m.hasSelection ? "選択範囲を整形" : "SQL整形",
+        hint: "F9",
+        disabled: !onFormatRef.current,
+        run: () => onFormatRef.current?.(),
+      },
+      {
+        label: "コメントの切り替え",
+        hint: keyHint("Mod-/"),
+        run: withView((view) => {
+          toggleSqlLineComment(view);
+        }),
+      },
+      {
+        label: "大文字に変換",
+        disabled: !m.hasSelection,
+        run: withView((view) => replaceSelection(view, selectedText(view).toUpperCase(), true)),
+      },
+      {
+        label: "小文字に変換",
+        disabled: !m.hasSelection,
+        run: withView((view) => replaceSelection(view, selectedText(view).toLowerCase(), true)),
+      },
+      null,
+      {
+        label: "元に戻す",
+        hint: keyHint("Mod-Z"),
+        disabled: !m.canUndo,
+        run: withView((view) => {
+          undo(view);
+        }),
+      },
+      {
+        label: "やり直し",
+        hint: keyHint(IS_MAC ? "Shift-Mod-Z" : "Mod-Y"),
+        disabled: !m.canRedo,
+        run: withView((view) => {
+          redo(view);
+        }),
+      },
+    ];
+  };
+
   const rulerLine =
     "....+....10...+....20...+....30...+....40...+....50...+....60...+....70...+....80...+....90...+...100...+...110...+...120";
 
@@ -1010,6 +1254,9 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
         }}
         ref={hostRef}
       />
+      {menu && (
+        <SqlEditorContextMenu x={menu.x} y={menu.y} items={buildMenuItems(menu)} onClose={closeMenu} />
+      )}
     </div>
   );
 };
