@@ -2,9 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { OnePasswordIcon } from "./OnePasswordIcon";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
+import { useColorLabels } from "../context/ColorLabelsContext";
 import {
+  COLOR_KEYS,
+  COLOR_NAMES,
   ENV_META,
+  colorHex,
+  environmentForColor,
+  profileColorKey,
   resolveProfileAccent,
   type ConnectionProfile,
   type DbEngine,
@@ -25,18 +31,10 @@ interface ConnectionModalProps {
   onePasswordEnabled?: boolean;
   /** 環境設定を開く（1Password の連携確認など） */
   onOpenSettings?: () => void;
+  /** 設定画面の「識別カラー」（色ごとの環境区分）を開く */
+  onOpenColorSettings?: () => void;
 }
 
-const COLOR_PRESETS: { key: string; label: string; hex: string | null }[] = [
-  { key: "", label: "自動 (環境色)", hex: null },
-  { key: "blue", label: "ブルー", hex: "#2d7ff9" },
-  { key: "green", label: "グリーン", hex: "#1fa368" },
-  { key: "amber", label: "アンバー", hex: "#d98218" },
-  { key: "red", label: "レッド", hex: "#d93b42" },
-  { key: "purple", label: "パープル", hex: "#8e5af7" },
-  { key: "teal", label: "ティール", hex: "#17a398" },
-  { key: "pink", label: "ピンク", hex: "#e04f8a" },
-];
 
 const makeBlank = (engine: DbEngine = "mysql"): ConnectionProfile => ({
   id: crypto.randomUUID(),
@@ -73,6 +71,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   onRequestExport,
   onePasswordEnabled = false,
   onOpenSettings,
+  onOpenColorSettings,
 }) => {
   const [list, setList] = useState<ConnectionProfile[]>(
     profiles.length > 0 ? profiles : [makeBlank("mysql")]
@@ -116,6 +115,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const activeIndex = Math.max(0, list.findIndex((p) => p.id === selectedId));
   const active = list[activeIndex] ?? list[0];
+  const colorLabels = useColorLabels();
+  const activeColor = active ? profileColorKey(active) : null;
   // 本番タグ（SSH トンネルなし）はバックエンド側で常に暗号化なし再接続を拒否するので、チェックを固定する
   const tlsMode = active?.tlsMode ?? "noVerify";
   const tlsVerifies = tlsMode !== "noVerify";
@@ -367,7 +368,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <span className="conn-drag-handle" title="ドラッグで並び替え">
                         <GripVertical size={12} />
                       </span>
-                      <EnvBadge environment={p.environment} />
+                      <ProfileBadge profile={p} />
                       <span className="conn-list-name">{p.name || "(無題)"}</span>
                     </div>
                     <div className="conn-item-sub">
@@ -443,46 +444,45 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <option value="sqlite">SQLite</option>
                     </select>
                   </div>
-                  <div>
-                    <label>環境区分</label>
-                    <div className="env-picker" role="radiogroup" aria-label="環境区分">
-                      {(["dev", "staging", "prod"] as const).map((env) => (
-                        <button
-                          key={env}
-                          type="button"
-                          role="radio"
-                          aria-checked={active.environment === env}
-                          className={`env-badge env-${env} ${active.environment === env ? "selected" : ""}`}
-                          onClick={() => updateActive({ environment: env })}
-                        >
-                          {ENV_META[env].label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
                 <div className="form-row">
-                  <label>識別カラー (色付け)</label>
+                  <label>
+                    識別カラー
+                    {onOpenColorSettings && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="link-btn"
+                          style={{ fontSize: "inherit" }}
+                          onClick={onOpenColorSettings}
+                          title="色ごとの環境区分（開発 / 検証 / 本番）は設定画面で決めます"
+                        >
+                          色とラベルの設定...
+                        </button>
+                      </>
+                    )}
+                  </label>
                   <div className="color-swatch-row">
-                    {COLOR_PRESETS.map((pr) => {
-                      const isSel = (active.colorTag || "") === pr.key;
+                    {COLOR_KEYS.map((key) => {
+                      const isSel = activeColor === key;
+                      const env = colorLabels.find((l) => l.color === key)?.env;
                       return (
                         <button
-                          key={pr.key || "auto"}
+                          key={key}
                           type="button"
                           className={`color-swatch-btn ${isSel ? "selected" : ""}`}
-                          title={pr.label}
-                          onClick={() => updateActive({ colorTag: pr.key })}
+                          title={COLOR_NAMES[key]}
+                          onClick={() =>
+                            updateActive({
+                              colorTag: key,
+                              environment: environmentForColor(key, colorLabels, active.environment),
+                            })
+                          }
                         >
-                          <span
-                            className="swatch-dot"
-                            style={{
-                              backgroundColor:
-                                pr.hex ?? resolveProfileAccent({ ...active, colorTag: "" }),
-                            }}
-                          />
-                          <span>{pr.key === "" ? "自動" : pr.label}</span>
+                          <span className="swatch-dot" style={{ backgroundColor: colorHex(key) }} />
+                          <span>{env ? ENV_META[env].label : COLOR_NAMES[key]}</span>
                         </button>
                       );
                     })}

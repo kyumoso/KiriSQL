@@ -4912,6 +4912,34 @@ label.share-row:hover {
   gap: 10px;
 }
 
+.color-label-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.color-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.color-label-row .swatch-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.color-label-row .color-label-name {
+  width: 72px;
+}
+
+.color-label-row select {
+  width: 120px;
+}
+
 .settings-section-title {
   display: flex;
   align-items: center;

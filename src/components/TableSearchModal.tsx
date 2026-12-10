@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Eye, Search, Table2, X } from "lucide-react";
 import type { ConnectionProfile, SchemaSnapshot, TableMeta } from "../types";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
 
 type Hit = {
   profile: ConnectionProfile;
@@ -367,7 +367,7 @@ export const TableSearchModal: React.FC<TableSearchModalProps> = ({
                     </div>
                     <div className="ts-row-sub">
                       <span className="ts-conn-tag">
-                        <EnvBadge environment={hit.profile.environment} />
+                        <ProfileBadge profile={hit.profile} />
                         <span>{hit.profile.name}</span>
                       </span>
                       <span>カラム {hit.table.columns.length} 件</span>

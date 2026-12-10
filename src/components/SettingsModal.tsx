@@ -4,6 +4,7 @@ import {
   Code2,
   Loader2,
   Palette,
+  Tags,
   RefreshCw,
   SquarePen,
   X,
@@ -13,12 +14,22 @@ import { api } from "../api";
 import { formatBasicSql } from "../excelClipboard";
 import type { ThemeMode } from "../hooks/useThemeMode";
 import { OnePasswordIcon } from "./OnePasswordIcon";
-import type { AppSettings, KeywordCase, OnePasswordCheck } from "../types";
+import {
+  COLOR_NAMES,
+  ENV_META,
+  colorHex,
+  type AppSettings,
+  type EnvTag,
+  type KeywordCase,
+  type OnePasswordCheck,
+} from "../types";
 
-type Category = "appearance" | "editor" | "sql" | "updates" | "onePassword";
+export type SettingsCategory = "appearance" | "connections" | "editor" | "sql" | "updates" | "onePassword";
+type Category = SettingsCategory;
 
 const CATEGORIES: { id: Category; label: string; icon: React.ReactNode }[] = [
   { id: "appearance", label: "外観", icon: <Palette size={14} /> },
+  { id: "connections", label: "識別カラー", icon: <Tags size={14} /> },
   { id: "editor", label: "エディタ", icon: <SquarePen size={14} /> },
   { id: "sql", label: "SQL", icon: <Code2 size={14} /> },
   { id: "updates", label: "アップデート", icon: <RefreshCw size={14} /> },
@@ -53,6 +64,8 @@ interface SettingsModalProps {
   onePasswordProfileCount: number;
   onSave: (next: AppSettings) => Promise<void>;
   onClose: () => void;
+  /** 最初に開く分類 */
+  initialCategory?: SettingsCategory;
 }
 
 type CheckState =
@@ -70,10 +83,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onePasswordProfileCount,
   onSave,
   onClose,
+  initialCategory,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [themeDraft, setThemeDraft] = useState<ThemeMode>(themeMode);
-  const [category, setCategory] = useState<Category>("appearance");
+  const [category, setCategory] = useState<Category>(initialCategory ?? "appearance");
   const [check, setCheck] = useState<CheckState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -160,6 +174,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
                 <div className="form-hint">メニューの「表示」からも切り替えられます。</div>
+              </section>
+            )}
+
+            {category === "connections" && (
+              <section className="settings-section">
+                <div className="settings-section-title">
+                  <Tags size={14} /> 識別カラー
+                </div>
+                <div className="form-hint">
+                  接続設定で選ぶ識別カラーごとに、環境区分（ラベル）を決めます。
+                  接続一覧などにはこのラベルが色付きで表示されます。
+                  「本番」にした色の接続では、更新・削除などの SQL を実行する前に確認を出し、
+                  TLS に失敗しても暗号化なしの接続に切り替えません。
+                </div>
+                <div className="color-label-table">
+                  {draft.colorLabels.map((cl) => (
+                    <div key={cl.color} className="color-label-row">
+                      <span className="swatch-dot" style={{ backgroundColor: colorHex(cl.color) }} />
+                      <span className="color-label-name">{COLOR_NAMES[cl.color]}</span>
+                      <select
+                        aria-label={`${COLOR_NAMES[cl.color]} の環境区分`}
+                        value={cl.env}
+                        onChange={(e) => {
+                          const env = e.target.value as EnvTag;
+                          setDraft((d) => ({
+                            ...d,
+                            colorLabels: d.colorLabels.map((x) =>
+                              x.color === cl.color ? { ...x, env } : x
+                            ),
+                          }));
+                        }}
+                      >
+                        <option value="dev">開発</option>
+                        <option value="staging">検証</option>
+                        <option value="prod">本番</option>
+                      </select>
+                      <span className="env-badge" style={{ background: colorHex(cl.color) }}>
+                        {ENV_META[cl.env].label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
             )}
 

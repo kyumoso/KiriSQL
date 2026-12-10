@@ -1,7 +1,7 @@
 import React from "react";
 import { X } from "lucide-react";
 import type { ConnectionProfile } from "../types";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
 
 interface SqlSafetyModalProps {
   profile: ConnectionProfile;
@@ -29,7 +29,7 @@ export const SqlSafetyModal: React.FC<SqlSafetyModalProps> = ({
       </div>
       <div className="safety-body">
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <EnvBadge environment={profile.environment} />
+          <ProfileBadge profile={profile} />
           <strong>{profile.name}</strong>
         </div>
         <div className="safety-banner">

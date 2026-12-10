@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import type { ConnectionProfile } from "../types";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
 
 interface PasswordPromptModalProps {
   profile: ConnectionProfile;
@@ -36,7 +36,7 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
         >
           <div className="pwd-prompt-body">
             <div className="pwd-prompt-meta">
-              <EnvBadge environment={profile.environment} />
+              <ProfileBadge profile={profile} />
               <strong>{profile.name}</strong>
             </div>
             <div className="pwd-prompt-sub">

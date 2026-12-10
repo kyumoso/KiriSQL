@@ -10,7 +10,7 @@ import {
   type ImportResult,
 } from "../connectionShare";
 import type { ConnectionProfile } from "../types";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
 
 const engineLabel = (p: ConnectionProfile) =>
   p.engine === "mysql" ? "MySQL" : p.engine === "postgresql" ? "PostgreSQL" : "SQLite";
@@ -24,7 +24,7 @@ const endpointOf = (p: ConnectionProfile) =>
 const ProfileSummary: React.FC<{ profile: ConnectionProfile }> = ({ profile: p }) => (
   <div className="share-row-main">
     <div className="share-row-top">
-      <EnvBadge environment={p.environment} />
+      <ProfileBadge profile={p} />
       <span className="share-row-name">{p.name || "(無題)"}</span>
       {p.isReadOnly && <span className="share-tag">保護ロック</span>}
       {p.useSshTunnel && <span className="share-tag">SSH</span>}

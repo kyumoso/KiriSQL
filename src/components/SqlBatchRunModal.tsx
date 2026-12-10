@@ -16,7 +16,7 @@ import {
   type SchemaSnapshot,
   type SqlFileEntry,
 } from "../types";
-import { EnvBadge } from "./EnvBadge";
+import { ProfileBadge } from "./ProfileBadge";
 
 interface SqlBatchRunModalProps {
   profile: ConnectionProfile;
@@ -265,7 +265,7 @@ export const SqlBatchRunModal: React.FC<SqlBatchRunModalProps> = ({
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <h3>フォルダ / 大容量 SQL 一括実行</h3>
-            <EnvBadge environment={profile.environment} />
+            <ProfileBadge profile={profile} />
             <span style={{ fontWeight: 600 }}>{profile.name}</span>
             {(session?.isReadOnly ?? profile.isReadOnly) && (
               <span className="tree-status-pill connected" style={{ borderColor: "var(--danger)", color: "var(--danger)", background: "rgba(226, 100, 92, 0.14)" }}>
