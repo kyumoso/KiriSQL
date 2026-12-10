@@ -34,6 +34,7 @@ import {
   completionStatus,
   currentCompletions,
   moveCompletionSelection,
+  snippet,
   snippetCompletion,
   startCompletion,
   type Completion,
@@ -43,7 +44,8 @@ import {
 import { MySQL, PostgreSQL, SQLite, sql } from "@codemirror/lang-sql";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
-import type { ColumnMeta, DbEngine, EditorSettings, SqlErrorLocation, TableMeta } from "../types";
+import type { ColumnMeta, DbEngine, EditorSettings, SqlErrorLocation, SqlSnippet, TableMeta } from "../types";
+import { hasSnippetPlaceholders, snippetPreviewLine } from "../sqlSnippets";
 
 const setErrorEffect = StateEffect.define<SqlErrorLocation | null>();
 
@@ -328,7 +330,39 @@ function toggleSqlLineComment(view: EditorView): boolean {
   return true;
 }
 
-function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]>) {
+/** 補完候補の説明欄に出す、スニペットの SQL 全文 */
+function snippetInfo(sn: SqlSnippet) {
+  return () => {
+    const wrap = document.createElement("div");
+    wrap.className = "kiri-snippet-info";
+    if (sn.description) {
+      const memo = document.createElement("div");
+      memo.className = "kiri-snippet-info-memo";
+      memo.textContent = sn.description;
+      wrap.appendChild(memo);
+    }
+    const pre = document.createElement("pre");
+    pre.textContent = sn.sql.length > 2000 ? `${sn.sql.slice(0, 2000)}\n…` : sn.sql;
+    wrap.appendChild(pre);
+    return wrap;
+  };
+}
+
+/** ユーザーのスニペットを補完候補にする。`${…}` があれば Tab で移動できる入力欄として挿入 */
+function userSnippetCompletion(sn: SqlSnippet): Completion {
+  const base = {
+    label: sn.name,
+    type: "kiri-usersnippet",
+    detail: sn.description ? `スニペット · ${sn.description}` : `スニペット · ${snippetPreviewLine(sn.sql)}`,
+    info: snippetInfo(sn),
+  };
+  return hasSnippetPlaceholders(sn.sql) ? snippetCompletion(sn.sql, base) : { ...base, apply: sn.sql };
+}
+
+function buildKiriCompletionSource(
+  tablesRef: React.MutableRefObject<TableMeta[]>,
+  snippetsRef: React.MutableRefObject<SqlSnippet[]>
+) {
   return (context: CompletionContext): CompletionResult | null => {
     try {
       const tables = tablesRef.current;
@@ -636,6 +670,16 @@ function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]
       }
     }
 
+    // Context F0: ユーザーが保存した「よく使うSQL」（名前・メモであいまい検索。組み込みテンプレより上に出す）
+    if (!isTableClause && !isAfterOperator) {
+      for (const sn of snippetsRef.current) {
+        const sc = fuzzyScore(typed, sn.name, sn.description);
+        if (typed && sc === 0) continue;
+        if (!typed && isColumnClause && refs.length > 0) continue;
+        pushUnique(`us:${sn.id}`, 200 + sc, userSnippetCompletion(sn));
+      }
+    }
+
     // Context F: SQL Functions & Snippets
     if (!isTableClause) {
       for (const sn of SQL_SNIPPETS) {
@@ -681,6 +725,10 @@ function buildKiriCompletionSource(tablesRef: React.MutableRefObject<TableMeta[]
 export interface SqlEditorHandle {
   getSelection: () => { start: number; end: number };
   insertAtCursor: (text: string) => void;
+  /** スニペットを挿入（`${…}` は Tab で移動できる入力欄になる） */
+  insertSnippet: (sql: string) => void;
+  /** エディタの現在の全文 */
+  getText: () => string;
   focus: () => void;
   undo: () => void;
   redo: () => void;
@@ -718,7 +766,11 @@ interface SqlEditorPaneProps {
   editorRef?: React.MutableRefObject<SqlEditorHandle | null>;
   /** 設定画面のエディタ設定 */
   editorSettings?: EditorSettings;
+  /** よく使うSQL（補完候補に出す） */
+  snippets?: SqlSnippet[];
 }
+
+const NO_SNIPPETS: SqlSnippet[] = [];
 
 export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   value,
@@ -733,7 +785,10 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   onCursorChange,
   editorRef,
   editorSettings = DEFAULT_EDITOR_SETTINGS,
+  snippets = NO_SNIPPETS,
 }) => {
+  const snippetsRef = useRef(snippets);
+  snippetsRef.current = snippets;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const valueRef = useRef(value);
@@ -757,7 +812,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
     if (!hostRef.current) return;
     const dialect =
       engine === "postgresql" ? PostgreSQL : engine === "sqlite" ? SQLite : MySQL;
-    const kiriSource = buildKiriCompletionSource(tablesRef);
+    const kiriSource = buildKiriCompletionSource(tablesRef, snippetsRef);
 
     const runKeymap = keymap.of([
       {
@@ -928,6 +983,20 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
           });
           view.focus();
         },
+        insertSnippet: (sqlText: string) => {
+          const sel = view.state.selection.main;
+          if (hasSnippetPlaceholders(sqlText)) {
+            // `${…}` を Tab で順に移動できる入力欄として挿入
+            snippet(sqlText)(view, null, sel.from, sel.to);
+          } else {
+            view.dispatch({
+              changes: { from: sel.from, to: sel.to, insert: sqlText },
+              selection: { anchor: sel.from + sqlText.length },
+            });
+          }
+          view.focus();
+        },
+        getText: () => view.state.doc.toString(),
         focus: () => view.focus(),
         undo: () => {
           undo(view);

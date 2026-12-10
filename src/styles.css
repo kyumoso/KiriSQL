@@ -5038,3 +5038,116 @@ label.share-row:hover {
 .settings-section .form-row.two-col {
   flex-direction: row;
 }
+
+/* よく使うSQL（スニペット）画面 */
+.snippets-modal { width: 900px; height: 580px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); }
+.snip-body { flex: 1; display: flex; min-height: 0; }
+.snip-side {
+  width: 290px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+.snip-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 10px 6px;
+  padding: 0 8px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+}
+.snip-search:focus-within { border-color: var(--accent); }
+.snip-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.snip-list { flex: 1; overflow: auto; padding: 0 6px 6px; }
+.snip-item {
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.snip-item:hover { background: var(--bg-hover); }
+.snip-item.selected { background: #246cd1; color: #ffffff; }
+.snip-item-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snip-item-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snip-item.selected .snip-item-sub { color: #d6e6fb; }
+.snip-empty { padding: 14px 8px; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
+.snip-empty.detail { margin: auto; text-align: center; }
+.snip-side-foot { padding: 8px 10px; border-top: 1px solid var(--border); }
+.snip-detail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow: auto;
+}
+.snip-new-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.snip-sql-row { flex: 1; min-height: 160px; }
+.snip-sql {
+  flex: 1;
+  min-height: 140px;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+}
+.snip-sql:focus, .snip-detail .form-row input:focus { outline: none; border-color: var(--accent); }
+.snip-detail .form-hint code { font-family: ui-monospace, Menlo, monospace; }
+.snip-ph-on { color: var(--logic-green); }
+.snip-foot-left, .snip-foot-right { display: flex; align-items: center; gap: 8px; }
+
+/* 補完一覧のスニペット候補（★）と、その SQL 全文の説明欄 */
+.cm-completionIcon-kiri-usersnippet:after { content: "★"; color: #e0a526; }
+.cm-tooltip.cm-completionInfo {
+  background: var(--bg-canvas) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 5px;
+  color: var(--text-primary);
+  max-width: 480px;
+}
+.kiri-snippet-info pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre;
+}
+.kiri-snippet-info-memo { margin-bottom: 6px; font-size: 11.5px; color: var(--text-secondary); }
