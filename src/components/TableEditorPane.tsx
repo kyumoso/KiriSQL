@@ -6,6 +6,7 @@ import type { BatchStatementItem, DbEngine, IndexMeta, TableMeta, TriggerMeta } 
 
 interface TableEditorPaneProps {
   profileId: string;
+  connectionName?: string;
   engine: DbEngine;
   activeSchema: string;
   isReadOnly: boolean;
@@ -40,6 +41,7 @@ const WHERE_OPERATORS = [
 
 export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   profileId,
+  connectionName,
   engine,
   activeSchema,
   isReadOnly,
@@ -482,6 +484,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
               columnLogicalMap={columnLogicalMap}
               engine={engine}
               profileId={profileId}
+              connectionName={connectionName}
               isReadOnly={isReadOnly}
               tables={allTables}
               embeddedMode={true}
