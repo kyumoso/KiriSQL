@@ -357,3 +357,29 @@ export interface OnePasswordCheck {
   version: string;
   vaults: string[];
 }
+
+/** サーバー上の接続（MySQL: PROCESSLIST / PostgreSQL: pg_stat_activity の1行） */
+export interface ServerProcess {
+  /** MySQL: 接続ID / PostgreSQL: PID */
+  id: number;
+  user: string;
+  host: string;
+  database: string | null;
+  /** MySQL: Command (Query / Sleep …) / PostgreSQL: state (active / idle …) */
+  command: string;
+  /** MySQL: State / PostgreSQL: 待機イベント */
+  state: string | null;
+  timeSec: number | null;
+  query: string | null;
+  application: string | null;
+  isIdle: boolean;
+  /** 一覧の取得に使った接続そのもの */
+  isSelf: boolean;
+  /** このアプリのタブ接続なら、そのタブID */
+  tabId: string | null;
+}
+
+export interface ServerProcessList {
+  processes: ServerProcess[];
+  isReadOnly: boolean;
+}
