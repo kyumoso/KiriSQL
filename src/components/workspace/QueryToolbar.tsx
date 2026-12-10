@@ -6,6 +6,7 @@ import {
 } from "../../resultRowLimit";
 import {
   AlignLeft,
+  BookmarkPlus,
   ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   FolderOpen,
   GitCompare,
   Hash,
+  LibraryBig,
   ListFilter,
   Loader2,
   HelpCircle,
@@ -64,6 +66,10 @@ interface Props {
   onFormat: () => void;
   onOpenEr: () => void;
   onOpenDump: () => void;
+  /** よく使うSQL（スニペット）一覧 */
+  onOpenSnippets: () => void;
+  /** エディタの SQL をスニペットとして保存 */
+  onSaveSnippet: () => void;
 }
 
 /** SQLエディタ上のアイコンツールバー（実行ボタン・編集・トランザクション操作など） */
@@ -77,6 +83,16 @@ export function QueryToolbar(p: Props) {
       </button>
       <button className="icon-mini-btn" title="SQLをファイルへ保存 (⌘S)" onClick={p.onSaveSql}>
         <Save size={14} className="ico-blue" />
+      </button>
+      <button className="icon-mini-btn" title="よく使うSQL (スニペット) を開く (⌘J)" onClick={p.onOpenSnippets}>
+        <LibraryBig size={14} className="ico-purple" />
+      </button>
+      <button
+        className="icon-mini-btn"
+        title="選択中のSQL (未選択なら全体) をスニペットに保存 (⇧⌘J)"
+        onClick={p.onSaveSnippet}
+      >
+        <BookmarkPlus size={14} className="ico-teal" />
       </button>
       <span className="bar-sep" />
       <div className="split-run-wrap">
