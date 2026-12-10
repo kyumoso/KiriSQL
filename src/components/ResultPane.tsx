@@ -68,6 +68,17 @@ export interface BatchStatusMeta {
   aborted?: boolean;
 }
 
+/** ファイル名に使えない文字を "_" に置き換える (Windows / macOS 共通で安全な形にする) */
+const sanitizeFileNamePart = (s: string): string =>
+  s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim();
+
+/** Excel 出力の初期ファイル名: 「接続名_内容.xlsx」。接続名が無ければ「内容.xlsx」 */
+const buildXlsxDefaultFileName = (connectionName: string | null | undefined, body: string): string => {
+  const conn = sanitizeFileNamePart(connectionName ?? "");
+  const main = sanitizeFileNamePart(body) || "結果";
+  return `${conn ? `${conn}_` : ""}${main}.xlsx`;
+};
+
 interface ResultPaneProps {
   batch: BatchStatementItem[];
   totalMs: number;
@@ -76,6 +87,8 @@ interface ResultPaneProps {
   columnLogicalMap: Record<string, string>;
   engine: DbEngine;
   profileId: string | null;
+  /** 接続名 (ユーザーが付けたプロファイル名)。Excel 出力の初期ファイル名に使う */
+  connectionName?: string | null;
   isReadOnly: boolean;
   tables: TableMeta[];
   embeddedMode?: boolean;
@@ -98,6 +111,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   columnLogicalMap,
   engine,
   profileId,
+  connectionName = null,
   isReadOnly,
   tables,
   embeddedMode = false,
@@ -790,9 +804,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     }));
     if (targetSheets.length === 0) return;
     const path = await api.saveFileDialog(
-      allTabs
-        ? `KiriSQL_全結果${targetSheets.length}シート.xlsx`
-        : `${targetSheets[0].sheetTitle}.xlsx`,
+      buildXlsxDefaultFileName(
+        connectionName,
+        allTabs ? `全結果${targetSheets.length}シート` : targetSheets[0].sheetTitle
+      ),
       [{ name: "Excel", extensions: ["xlsx"] }]
     );
     if (!path) return;

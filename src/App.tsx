@@ -332,6 +332,7 @@ const Workspace: React.FC = () => {
           ) : activeTab.kind === "table" && activeTab.tableMeta && activeProfile && activeSession ? (
             <TableEditorPane
               profileId={activeProfile.id}
+              connectionName={activeProfile.name}
               engine={activeProfile.engine}
               activeSchema={activeSession.activeSchema}
               isReadOnly={activeSession.isReadOnly}
@@ -433,6 +434,7 @@ const Workspace: React.FC = () => {
                     columnLogicalMap={columnLogicalMap}
                     engine={activeProfile?.engine ?? "mysql"}
                     profileId={activeProfile?.id ?? null}
+                    connectionName={activeProfile?.name ?? null}
                     isReadOnly={activeReadOnly}
                     tables={activeSession?.tables ?? []}
                     explainResult={exec.explainResult}
