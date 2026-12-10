@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "kirisql"
-version = "1.2.15"
+version = "1.2.16"
 dependencies = [
  "arboard",
  "calamine",
