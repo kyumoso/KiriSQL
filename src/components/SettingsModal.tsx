@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import {
   CheckCircle2,
   Code2,
-  KeyRound,
   Loader2,
   Palette,
   RefreshCw,
@@ -13,6 +12,7 @@ import {
 import { api } from "../api";
 import { formatBasicSql } from "../excelClipboard";
 import type { ThemeMode } from "../hooks/useThemeMode";
+import { OnePasswordIcon } from "./OnePasswordIcon";
 import type { AppSettings, KeywordCase, OnePasswordCheck } from "../types";
 
 type Category = "appearance" | "editor" | "sql" | "updates" | "onePassword";
@@ -22,7 +22,7 @@ const CATEGORIES: { id: Category; label: string; icon: React.ReactNode }[] = [
   { id: "editor", label: "エディタ", icon: <SquarePen size={14} /> },
   { id: "sql", label: "SQL", icon: <Code2 size={14} /> },
   { id: "updates", label: "アップデート", icon: <RefreshCw size={14} /> },
-  { id: "onePassword", label: "1Password", icon: <KeyRound size={14} /> },
+  { id: "onePassword", label: "1Password", icon: <OnePasswordIcon size={14} /> },
 ];
 
 const THEME_OPTIONS: [ThemeMode, string][] = [
@@ -328,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {category === "onePassword" && (
               <section className="settings-section">
                 <div className="settings-section-title">
-                  <KeyRound size={14} /> 1Password
+                  <OnePasswordIcon size={15} /> 1Password
                 </div>
                 <label className="settings-check">
                   <input

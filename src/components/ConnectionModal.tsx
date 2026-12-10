@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, FileInput, FileOutput, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
+import { OnePasswordIcon } from "./OnePasswordIcon";
 import {
   resolveProfileAccent,
   type ConnectionProfile,
@@ -365,10 +366,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <span className="conn-drag-handle" title="ドラッグで並び替え">
                         <GripVertical size={12} />
                       </span>
-                      <span
-                        className="conn-color-dot"
-                        style={{ backgroundColor: accent }}
-                      />
                       <span className={`env-badge env-${p.environment}`}>
                         {p.environment === "prod"
                           ? "本番"
@@ -572,20 +569,32 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                         <div className="pwd-label-row">
                           <label>パスワード</label>
                           {showPasswordSource && (
-                          <select
-                            className="pwd-source"
-                            aria-label="パスワードの取得元"
-                            value={usesOnePassword ? "onePassword" : "manual"}
-                            onChange={(e) =>
-                              setPasswordSource(e.target.value as "manual" | "onePassword")
-                            }
-                          >
-                            <option value="manual">直接入力</option>
-                            <option value="onePassword">1Password</option>
-                          </select>
+                            <div className="pwd-source" role="radiogroup" aria-label="パスワードの取得元">
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={!usesOnePassword}
+                                className={!usesOnePassword ? "active" : ""}
+                                onClick={() => setPasswordSource("manual")}
+                              >
+                                直接入力
+                              </button>
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={usesOnePassword}
+                                className={usesOnePassword ? "active" : ""}
+                                onClick={() => setPasswordSource("onePassword")}
+                              >
+                                <OnePasswordIcon size={11} />
+                                1Password
+                              </button>
+                            </div>
                           )}
                         </div>
                         {usesOnePassword ? (
+                          <div className="op-ref-field">
+                          <OnePasswordIcon size={14} />
                           <input
                             className="op-ref-input"
                             value={active.onePasswordRef ?? ""}
@@ -597,6 +606,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                               updateActive({ onePasswordRef: e.target.value })
                             }
                           />
+                          </div>
                         ) : (
                           <input
                             type="password"

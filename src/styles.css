@@ -122,6 +122,47 @@ body,
   font-weight: 600;
 }
 
+/* 保護ロック: ロックを掛けると鍵が一回転してからツルが下りて閉まる */
+.lock-toggle-icon {
+  flex-shrink: 0;
+  overflow: visible;
+  transform-origin: 50% 60%;
+}
+
+.lock-toggle-icon .lock-shackle {
+  transition: transform 0.18s ease-out;
+}
+
+.lock-toggle-icon.unlocked .lock-shackle {
+  transform: translateY(-3.2px);
+}
+
+.lock-toggle-icon.spin {
+  animation: lock-spin 0.45s cubic-bezier(0.45, 0, 0.3, 1);
+}
+
+.lock-toggle-icon.spin .lock-shackle {
+  animation: lock-shackle-close 0.75s ease-out;
+}
+
+@keyframes lock-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes lock-shackle-close {
+  0%, 55% { transform: translateY(-3.2px); }
+  80% { transform: translateY(0.6px); }
+  100% { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lock-toggle-icon.spin,
+  .lock-toggle-icon.spin .lock-shackle {
+    animation: none;
+  }
+}
+
 /* Workspace Split */
 .workspace-body {
   display: flex;
@@ -1584,10 +1625,61 @@ body,
   gap: 6px;
 }
 
-.form-row select.pwd-source {
+.form-row .pwd-source {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.form-row .pwd-source button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 18px;
-  padding: 0 4px;
+  padding: 0 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
   font-size: 10.5px;
+  cursor: pointer;
+}
+
+.form-row .pwd-source button + button {
+  border-left: 1px solid var(--border);
+}
+
+.form-row .pwd-source button.active {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.form-row .op-ref-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.form-row .op-ref-field .op-logo {
+  position: absolute;
+  left: 7px;
+  pointer-events: none;
+}
+
+.form-row .op-ref-field input.op-ref-input {
+  width: 100%;
+  padding-left: 27px;
+}
+
+/* 1Password 公式ロゴ: 公式カラー (Iron Ore / White) のみ使う */
+.op-logo {
+  fill: #303136;
+}
+
+[data-theme="dark"] .op-logo,
+.settings-nav-item.active .op-logo {
+  fill: #ffffff;
 }
 
 .form-row input.op-ref-input {
