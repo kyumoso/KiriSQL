@@ -201,6 +201,18 @@ export interface DmlProgressEvent {
   done: boolean;
 }
 
+/** ユーザーが保存した「よく使うSQL」（config_dir/snippets.json） */
+export interface SqlSnippet {
+  id: string;
+  /** 一覧と補完に出る名前 */
+  name: string;
+  /** 補足メモ（任意） */
+  description: string;
+  sql: string;
+  /** 最終更新（UNIX ミリ秒） */
+  updatedAt: number;
+}
+
 export interface HistoryEntry {
   id: string;
   timestamp: string;

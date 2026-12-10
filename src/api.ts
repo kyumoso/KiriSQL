@@ -13,6 +13,7 @@ import type {
   FileBatchExecutionResponse,
   FileBatchProgressEvent,
   HistoryEntry,
+  SqlSnippet,
   SchemaSnapshot,
   SqlFileEntry,
   SqlProgressEvent,
@@ -45,6 +46,8 @@ export const api = {
   checkOnePassword: (cliPath: string) =>
     invoke<OnePasswordCheck>("check_onepassword", { cliPath }),
   loadHistory: () => invoke<HistoryEntry[]>("load_history"),
+  loadSnippets: () => invoke<SqlSnippet[]>("load_snippets"),
+  saveSnippets: (snippets: SqlSnippet[]) => invoke<void>("save_snippets", { snippets }),
   connectDatabase: (profile: ConnectionProfile) =>
     invoke<SchemaSnapshot>("connect_database", { profile }),
   testConnection: (profile: ConnectionProfile) =>

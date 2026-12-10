@@ -5,6 +5,7 @@ mod models;
 mod onepassword;
 mod settings;
 mod share;
+mod snippets;
 mod sql_utils;
 mod ssh;
 mod storage;
@@ -82,6 +83,16 @@ fn read_connection_file(path: String) -> Result<Vec<ConnectionProfile>, String> 
 #[tauri::command]
 fn take_pending_open_files(pending: State<'_, share::PendingOpenFiles>) -> Vec<String> {
     pending.take()
+}
+
+#[tauri::command]
+fn load_snippets() -> Vec<snippets::SqlSnippet> {
+    snippets::load_snippets()
+}
+
+#[tauri::command]
+fn save_snippets(snippets: Vec<snippets::SqlSnippet>) -> Result<(), String> {
+    snippets::save_snippets(&snippets)
 }
 
 #[tauri::command]
@@ -617,6 +628,9 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&PredefinedMenuItem::copy(app, Some("コピー"))?)
         .item(&PredefinedMenuItem::paste(app, Some("ペースト"))?)
         .item(&PredefinedMenuItem::select_all(app, Some("すべてを選択"))?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("open_snippets", "よく使うSQL (スニペット)...").accelerator("CmdOrCtrl+J").build(app)?)
+        .item(&MenuItemBuilder::with_id("save_snippet", "エディタのSQLをスニペットに保存...").accelerator("CmdOrCtrl+Shift+J").build(app)?)
         .build()?;
 
     let view_menu = SubmenuBuilder::new(app, "表示")
@@ -700,6 +714,8 @@ pub fn run() {
             import_legacy_profiles,
             save_profiles,
             load_history,
+            load_snippets,
+            save_snippets,
             connect_database,
             test_connection,
             load_app_settings,
