@@ -96,7 +96,7 @@ export const api = {
   executeDmlBatch: (profileId: string, statements: string[], jobId?: string) =>
     invoke<number>("execute_dml_batch", { profileId, statements, jobId: jobId ?? null }),
   executeExplain: (profileId: string, sql: string) =>
-    invoke<import("./types").QueryResult>("execute_explain", { profileId, sql }),
+    invoke<import("./types").ExplainResult>("execute_explain", { profileId, sql }),
   generateSqlDump: (params: {
     profileId: string;
     tables: [string, string][];

@@ -1,6 +1,6 @@
 use crate::models::{
     BatchExecutionResponse, BatchStatementItem, ColumnMeta, ConnectionProfile, DbEngine,
-    DmlProgressEvent, EnvTag, TlsMode, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
+    DmlProgressEvent, EnvTag, ExplainResult, TlsMode, DumpProgressEvent, FileBatchExecutionResponse, FileBatchItemSummary,
     FileBatchProgressEvent, ForeignKeyMeta, HistoryEntry, IndexMeta, QueryResult, SchemaSnapshot,
     SqlErrorLocation, SqlProgressEvent, TableMeta, TriggerMeta,
 };
@@ -3257,7 +3257,7 @@ pub async fn execute_explain(
     state: &AppState,
     profile_id: &str,
     sql: &str,
-) -> Result<QueryResult, String> {
+) -> Result<ExplainResult, String> {
     let arc = state
         .sessions
         .lock()
@@ -3284,7 +3284,45 @@ pub async fn execute_explain(
     if sess.profile.is_read_only {
         validate_read_only_sql_for_engine(&explain_sql, &sess.profile.engine)?;
     }
-    Ok(run_driver_sql(&sess.driver, &explain_sql).await)
+    let result = run_driver_sql(&sess.driver, &explain_sql).await;
+    if result.is_error {
+        return Ok(ExplainResult { result, plan_format: None, plan_json: None });
+    }
+    // ツリー表示用の JSON 計画。取れなくても（古いサーバー等）表形式だけで表示できるので失敗は無視する。
+    let json_explain = json_explain_sql(&sess.profile.engine, single_sql);
+    let mut plan_format = None;
+    let mut plan_json = None;
+    if let Some((fmt, jsql)) = json_explain {
+        let allowed = !sess.profile.is_read_only
+            || validate_read_only_sql_for_engine(&jsql, &sess.profile.engine).is_ok();
+        if allowed {
+            let jr = run_driver_sql(&sess.driver, &jsql).await;
+            if let Some(text) = first_cell_json(&jr) {
+                plan_format = Some(fmt.to_string());
+                plan_json = Some(text);
+            }
+        }
+    }
+    Ok(ExplainResult { result, plan_format, plan_json })
+}
+
+/// ツリー表示用に JSON 形式の実行計画を取る SQL（SQLite は表形式から組み立てるので None）
+fn json_explain_sql(engine: &DbEngine, single_sql: &str) -> Option<(&'static str, String)> {
+    match engine {
+        DbEngine::Sqlite => None,
+        DbEngine::Mysql => Some(("mysql", format!("EXPLAIN FORMAT=JSON {single_sql}"))),
+        DbEngine::Postgresql => Some(("postgresql", format!("EXPLAIN (FORMAT JSON) {single_sql}"))),
+    }
+}
+
+/// EXPLAIN (JSON) の結果の 1 行目 1 列目を、JSON として読めるときだけ返す。
+fn first_cell_json(r: &QueryResult) -> Option<String> {
+    if r.is_error {
+        return None;
+    }
+    let text = r.rows.first()?.first()?.as_ref()?.trim().to_string();
+    serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    Some(text)
 }
 
 pub async fn generate_sql_dump(
@@ -3863,5 +3901,64 @@ mod stream_rows_tests {
         assert_eq!(r6.rows.len(), 5);
         let c = execute_raw_pg(&mut conn, "COMMIT", None).await;
         assert!(!c.is_error, "{}", c.status_message);
+    }
+}
+
+/// JSON 形式の EXPLAIN が実 DB で取れることを確認する（KIRISQL_TEST_MYSQL_URL / KIRISQL_TEST_PG_URL が無ければスキップ）
+#[cfg(test)]
+mod explain_json_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[tokio::test]
+    async fn mysql_json_plan_is_returned() {
+        let Ok(url) = std::env::var("KIRISQL_TEST_MYSQL_URL") else {
+            eprintln!("KIRISQL_TEST_MYSQL_URL 未設定のためスキップ");
+            return;
+        };
+        let pool = MySqlPoolOptions::new()
+            .connect_with(MySqlConnectOptions::from_str(&url).unwrap())
+            .await
+            .expect("connect");
+        let (fmt, sql) = json_explain_sql(&DbEngine::Mysql, "SELECT 1 FROM information_schema.tables WHERE table_name = 'x'").unwrap();
+        assert_eq!(fmt, "mysql");
+        let r = execute_single_mysql(&pool, &sql).await;
+        let text = first_cell_json(&r).unwrap_or_else(|| panic!("no json: {}", r.status_message));
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(v.get("query_block").is_some(), "{text}");
+    }
+
+    #[tokio::test]
+    async fn pg_json_plan_is_returned() {
+        let Ok(url) = std::env::var("KIRISQL_TEST_PG_URL") else {
+            eprintln!("KIRISQL_TEST_PG_URL 未設定のためスキップ");
+            return;
+        };
+        let pool = PgPoolOptions::new()
+            .connect_with(PgConnectOptions::from_str(&url).unwrap())
+            .await
+            .expect("connect");
+        let (fmt, sql) = json_explain_sql(&DbEngine::Postgresql, "SELECT * FROM pg_class WHERE relname = 'x'").unwrap();
+        assert_eq!(fmt, "postgresql");
+        let r = execute_single_pg(&pool, &sql).await;
+        let text = first_cell_json(&r).unwrap_or_else(|| panic!("no json: {}", r.status_message));
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(v[0].get("Plan").is_some(), "{text}");
+    }
+
+    #[test]
+    fn first_cell_json_rejects_non_json() {
+        let mk = |cell: &str| QueryResult {
+            columns: vec!["EXPLAIN".into()],
+            rows: vec![vec![Some(cell.to_string())]],
+            affected_rows: None,
+            status_message: String::new(),
+            execution_time_ms: 0.0,
+            is_error: false,
+            truncated: false,
+        };
+        assert!(first_cell_json(&mk("{\"query_block\":{}}")).is_some());
+        assert!(first_cell_json(&mk("-> Table scan on t")).is_none());
+        assert!(json_explain_sql(&DbEngine::Sqlite, "SELECT 1").is_none());
     }
 }

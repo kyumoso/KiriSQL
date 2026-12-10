@@ -99,6 +99,12 @@ export interface QueryResult {
   truncated?: boolean;
 }
 
+/** EXPLAIN の結果。MySQL / PostgreSQL では JSON 形式の実行計画も付く（ツリー表示用） */
+export interface ExplainResult extends QueryResult {
+  planFormat?: "mysql" | "postgresql" | null;
+  planJson?: string | null;
+}
+
 export interface SqlErrorLocation {
   lineNumber: number;
   lineStart: number;
