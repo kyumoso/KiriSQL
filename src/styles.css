@@ -320,9 +320,36 @@ body,
   flex-shrink: 0;
 }
 
-.env-dev { background: #22965c; }
-.env-staging { background: #c98018; }
-.env-prod { background: #cf343c; }
+/* 接続設定の環境区分: ラベル色のボタンから 1 つ選ぶ */
+.env-picker {
+  display: flex;
+  gap: 6px;
+  height: 32px;
+  align-items: center;
+}
+
+.env-picker .env-badge {
+  flex: 1;
+  height: 26px;
+  border: none;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.28;
+  transition: opacity 0.12s, box-shadow 0.12s;
+}
+
+.env-picker .env-badge:hover {
+  opacity: 0.6;
+}
+
+.env-picker .env-badge.selected {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3.5px var(--env-ring);
+}
+
+.env-dev { background: #22965c; --env-ring: #22965c; }
+.env-staging { background: #c98018; --env-ring: #c98018; }
+.env-prod { background: #cf343c; --env-ring: #cf343c; }
 
 .tree-schemas {
   padding-left: 14px;

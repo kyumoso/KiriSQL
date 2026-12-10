@@ -4,6 +4,7 @@ import { api } from "../api";
 import { OnePasswordIcon } from "./OnePasswordIcon";
 import { EnvBadge } from "./EnvBadge";
 import {
+  ENV_META,
   resolveProfileAccent,
   type ConnectionProfile,
   type DbEngine,
@@ -442,6 +443,23 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <option value="sqlite">SQLite</option>
                     </select>
                   </div>
+                  <div>
+                    <label>環境区分</label>
+                    <div className="env-picker" role="radiogroup" aria-label="環境区分">
+                      {(["dev", "staging", "prod"] as const).map((env) => (
+                        <button
+                          key={env}
+                          type="button"
+                          role="radio"
+                          aria-checked={active.environment === env}
+                          className={`env-badge env-${env} ${active.environment === env ? "selected" : ""}`}
+                          onClick={() => updateActive({ environment: env })}
+                        >
+                          {ENV_META[env].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="form-row">
@@ -472,16 +490,6 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </div>
 
                 <div className="form-checks">
-                  <label title="本番では、更新・削除などの SQL を実行する前に確認を出し、TLS に失敗しても暗号化なしの接続へ切り替えません">
-                    <input
-                      type="checkbox"
-                      checked={active.environment === "prod"}
-                      onChange={(e) =>
-                        updateActive({ environment: e.target.checked ? "prod" : "dev" })
-                      }
-                    />
-                    本番環境として扱う（更新系 SQL の実行前に確認・TLS 失敗時も暗号化なしにしない）
-                  </label>
                   <label>
                     <input
                       type="checkbox"
