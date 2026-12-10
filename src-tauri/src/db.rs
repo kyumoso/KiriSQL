@@ -53,6 +53,10 @@ pub struct ActiveSession {
     pub pg_opts: Option<PgConnectOptions>,
     pub tab_mysql_conns: HashMap<String, Arc<AsyncMutex<PinnedMysqlConn>>>,
     pub tab_pg_conns: HashMap<String, Arc<AsyncMutex<PinnedPgConn>>>,
+    /// タブ接続のサーバー側ID (MySQL: CONNECTION_ID() / PostgreSQL: pg_backend_pid()) → タブID。
+    /// 実行中クエリ一覧で「このアプリのどのタブか」を示すために使う。
+    /// キャンセルでタブ接続を切り離した後もサーバー側でクエリが残ることがあるので、キャンセル時は消さない。
+    pub tab_server_ids: HashMap<i64, String>,
     pub _tunnel: Option<SshTunnelGuard>,
     /// TLS ハンドシェイク失敗により暗号化なしで接続している場合 true
     pub tls_disabled: bool,
@@ -213,7 +217,7 @@ pub async fn cancel_sql_batch(state: &AppState, tab_id: &str) {
     }
 }
 
-fn mysql_cell_to_string(row: &MySqlRow, idx: usize) -> Option<String> {
+pub(crate) fn mysql_cell_to_string(row: &MySqlRow, idx: usize) -> Option<String> {
     let raw = row.try_get_raw(idx).ok()?;
     if raw.is_null() {
         return None;
@@ -260,7 +264,7 @@ fn mysql_cell_to_string(row: &MySqlRow, idx: usize) -> Option<String> {
     Some(String::new())
 }
 
-fn pg_cell_to_string(row: &PgRow, idx: usize) -> Option<String> {
+pub(crate) fn pg_cell_to_string(row: &PgRow, idx: usize) -> Option<String> {
     let raw = row.try_get_raw(idx).ok()?;
     if raw.is_null() {
         return None;
@@ -1231,6 +1235,7 @@ pub async fn connect_profile(
                 pg_opts: None,
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
+                tab_server_ids: HashMap::new(),
                 _tunnel: None,
                 tls_disabled: false,
             }));
@@ -1319,6 +1324,7 @@ pub async fn connect_profile(
                 pg_opts: None,
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
+                tab_server_ids: HashMap::new(),
                 _tunnel: tunnel,
                 tls_disabled: tls_plain,
             }));
@@ -1410,6 +1416,7 @@ pub async fn connect_profile(
                 pg_opts: Some(resolved_opts),
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
+                tab_server_ids: HashMap::new(),
                 _tunnel: tunnel,
                 tls_disabled: tls_plain,
             }));
@@ -1438,6 +1445,7 @@ pub async fn close_tab_connection(state: &AppState, profile_id: &str, tab_id: &s
                 sess.tab_pg_conns.remove(tab_id),
             )
         };
+        arc.lock().await.tab_server_ids.retain(|_, t| t != tab_id);
         if let Some(m) = removed_mysql {
             if let Ok(pinned) = Arc::try_unwrap(m) {
                 let _ = pinned.into_inner().conn.close().await;
@@ -2166,6 +2174,25 @@ async fn open_fresh_tab_mysql_conn(
     Ok(conn)
 }
 
+/// タブ接続のサーバー側ID。取れなくても実行には影響しないので None で続ける。
+async fn mysql_connection_id(conn: &mut MySqlConnection) -> Option<i64> {
+    let row = sqlx::Executor::fetch_one(&mut *conn, "SELECT CONNECTION_ID()").await.ok()?;
+    mysql_cell_to_string(&row, 0)?.parse().ok()
+}
+
+async fn pg_backend_pid(conn: &mut PgConnection) -> Option<i64> {
+    let row = sqlx::Executor::fetch_one(&mut *conn, "SELECT pg_backend_pid()").await.ok()?;
+    row.try_get::<i32, _>(0).ok().map(i64::from)
+}
+
+async fn remember_tab_server_id(sess_arc: &Arc<AsyncMutex<ActiveSession>>, tab_id: &str, id: Option<i64>) {
+    if let Some(id) = id {
+        let mut sess = sess_arc.lock().await;
+        sess.tab_server_ids.retain(|_, t| t != tab_id);
+        sess.tab_server_ids.insert(id, tab_id.to_string());
+    }
+}
+
 async fn get_or_open_tab_mysql(
     sess_arc: &Arc<AsyncMutex<ActiveSession>>,
     tab_id: &str,
@@ -2191,13 +2218,17 @@ async fn get_or_open_tab_mysql(
             return Ok(conn_arc);
         }
         // Connection dropped while idle: transparently re-open on the same tab
-        let fresh = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+        let mut fresh = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+        let server_id = mysql_connection_id(&mut fresh).await;
         guard.conn = fresh;
         guard.in_transaction = false;
         drop(guard);
+        remember_tab_server_id(sess_arc, tab_id, server_id).await;
         return Ok(conn_arc);
     }
-    let conn = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+    let mut conn = open_fresh_tab_mysql_conn(&opts, &active_schema, is_ro).await?;
+    let server_id = mysql_connection_id(&mut conn).await;
+    remember_tab_server_id(sess_arc, tab_id, server_id).await;
     let conn_arc = Arc::new(AsyncMutex::new(PinnedMysqlConn {
         conn,
         in_transaction: false,
@@ -2255,13 +2286,17 @@ async fn get_or_open_tab_pg(
             drop(guard);
             return Ok(conn_arc);
         }
-        let fresh = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+        let mut fresh = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+        let server_id = pg_backend_pid(&mut fresh).await;
         guard.conn = fresh;
         guard.in_transaction = false;
         drop(guard);
+        remember_tab_server_id(sess_arc, tab_id, server_id).await;
         return Ok(conn_arc);
     }
-    let conn = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+    let mut conn = open_fresh_tab_pg_conn(&opts, &active_schema, is_ro).await?;
+    let server_id = pg_backend_pid(&mut conn).await;
+    remember_tab_server_id(sess_arc, tab_id, server_id).await;
     let conn_arc = Arc::new(AsyncMutex::new(PinnedPgConn {
         conn,
         in_transaction: false,
@@ -3863,5 +3898,46 @@ mod stream_rows_tests {
         assert_eq!(r6.rows.len(), 5);
         let c = execute_raw_pg(&mut conn, "COMMIT", None).await;
         assert!(!c.is_error, "{}", c.status_message);
+    }
+}
+
+/// テスト用: URL からセッションを1つ登録する（接続プール + 保護ロック状態のみ）
+#[cfg(test)]
+pub(crate) async fn test_session_for_url(state: &AppState, profile_id: &str, url: &str, is_read_only: bool) {
+    let engine = if url.starts_with("postgres") { "postgresql" } else { "mysql" };
+    let profile: ConnectionProfile = serde_json::from_value(serde_json::json!({
+        "id": profile_id, "name": "test", "engine": engine, "isReadOnly": is_read_only,
+    }))
+    .expect("profile");
+    let driver = if engine == "mysql" {
+        DriverHandle::Mysql(MySqlPoolOptions::new().max_connections(2).connect(url).await.expect("mysql"))
+    } else {
+        DriverHandle::Postgres(PgPoolOptions::new().max_connections(2).connect(url).await.expect("pg"))
+    };
+    let sess = ActiveSession {
+        profile,
+        driver,
+        active_schema: String::new(),
+        available_schemas: vec![],
+        mysql_opts: (engine == "mysql").then(|| url.parse::<MySqlConnectOptions>().expect("opts")),
+        pg_opts: (engine != "mysql").then(|| url.parse::<PgConnectOptions>().expect("opts")),
+        tab_mysql_conns: HashMap::new(),
+        tab_pg_conns: HashMap::new(),
+        tab_server_ids: HashMap::new(),
+        _tunnel: None,
+        tls_disabled: false,
+    };
+    state.sessions.lock().await.insert(profile_id.to_string(), Arc::new(AsyncMutex::new(sess)));
+}
+
+/// テスト用: タブ接続を開く（実行中クエリ一覧のタブ判定の確認用）
+#[cfg(test)]
+pub(crate) async fn test_open_tab_conn(state: &AppState, profile_id: &str, tab_id: &str) {
+    let arc = state.sessions.lock().await.get(profile_id).cloned().expect("session");
+    let is_mysql = matches!(arc.lock().await.driver, DriverHandle::Mysql(_));
+    if is_mysql {
+        get_or_open_tab_mysql(&arc, tab_id).await.expect("tab mysql");
+    } else {
+        get_or_open_tab_pg(&arc, tab_id).await.expect("tab pg");
     }
 }

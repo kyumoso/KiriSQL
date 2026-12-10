@@ -8,6 +8,7 @@ import { DataDiffModal } from "./components/DataDiffModal";
 import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
+import { ProcessListModal } from "./components/ProcessListModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
 import { SettingsModal, type SettingsCategory } from "./components/SettingsModal";
@@ -276,6 +277,7 @@ const Workspace: React.FC = () => {
       <TopBar
         hasProfile={!!activeProfile}
         hasSession={!!activeSession}
+        canListProcesses={!!activeSession && activeProfile?.engine !== "sqlite"}
         hasConnectedProfiles={connectedProfiles.length > 0}
         isReadOnly={!!(activeSession?.isReadOnly ?? activeProfile?.isReadOnly)}
         docMenuOpen={popups.openMenu === "doc"}
@@ -292,6 +294,7 @@ const Workspace: React.FC = () => {
         onToggleReadOnly={() => activeProfile && toggleReadOnly(activeProfile)}
         onOpenDummy={() => openDummy(null)}
         onOpenHistory={openHistory}
+        onOpenProcesses={() => modals.openModal("processes")}
         onOpenDataDiff={() => modals.openModal("dataDiff")}
         onOpenMigration={() => modals.openModal("migration")}
         onExportSchemaDoc={(fmt) => {
@@ -630,6 +633,19 @@ const Workspace: React.FC = () => {
           items={historyItems}
           onClose={() => modals.closeModal("history")}
           onOpenSql={(sql) => openSqlTab(sql)}
+        />
+      )}
+
+      {modals.isOpen("processes") && activeProfile && activeSession && activeProfile.engine !== "sqlite" && (
+        <ProcessListModal
+          profile={activeProfile}
+          isReadOnly={activeReadOnly}
+          tabTitles={Object.fromEntries(tabs.tabs.map((t) => [t.id, t.title]))}
+          onOpenSql={(sql) => {
+            openSqlTab(sql);
+            modals.closeModal("processes");
+          }}
+          onClose={() => modals.closeModal("processes")}
         />
       )}
 

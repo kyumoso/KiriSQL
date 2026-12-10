@@ -97,6 +97,12 @@ export const api = {
     invoke<number>("execute_dml_batch", { profileId, statements, jobId: jobId ?? null }),
   executeExplain: (profileId: string, sql: string) =>
     invoke<import("./types").QueryResult>("execute_explain", { profileId, sql }),
+  /** 実行中のクエリ一覧（MySQL / PostgreSQL のみ） */
+  listServerProcesses: (profileId: string) =>
+    invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
+  /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */
+  killServerProcess: (profileId: string, processId: number, terminate: boolean) =>
+    invoke<string>("kill_server_process", { profileId, processId, terminate }),
   generateSqlDump: (params: {
     profileId: string;
     tables: [string, string][];

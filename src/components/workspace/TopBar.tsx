@@ -19,6 +19,8 @@ export type SchemaDocFormat = "xlsx" | "md" | "html" | "er-html" | "er-xlsx";
 interface Props {
   hasProfile: boolean;
   hasSession: boolean;
+  /** 実行中のクエリ一覧を出せる接続か（MySQL / PostgreSQL に接続中） */
+  canListProcesses: boolean;
   hasConnectedProfiles: boolean;
   isReadOnly: boolean;
   docMenuOpen: boolean;
@@ -36,6 +38,7 @@ interface Props {
   onToggleReadOnly: () => void;
   onOpenDummy: () => void;
   onOpenHistory: () => void;
+  onOpenProcesses: () => void;
   onOpenDataDiff: () => void;
   onOpenMigration: () => void;
   onExportSchemaDoc: (fmt: SchemaDocFormat) => void;
@@ -182,6 +185,14 @@ export function TopBar(p: Props) {
               </button>
               <button className="popup-item" disabled={!p.hasSession} onClick={menuItem(p.onOpenDump)}>
                 <span>SQLダンプ出力 (mysqldump互換)...</span><span className="popup-hint">⇧⌘B</span>
+              </button>
+              <button
+                className="popup-item"
+                disabled={!p.canListProcesses}
+                title={p.canListProcesses ? undefined : "MySQL / PostgreSQL に接続中のときに使えます"}
+                onClick={menuItem(p.onOpenProcesses)}
+              >
+                <span>実行中のクエリ一覧 / 停止...</span>
               </button>
               <button className="popup-item" onClick={menuItem(p.onOpenCsv)}>
                 <span>CSV / TSV ⇔ INSERT 文 変換...</span><span className="popup-hint">⌥⌘I</span>
