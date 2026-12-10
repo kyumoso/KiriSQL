@@ -122,11 +122,15 @@ body,
   font-weight: 600;
 }
 
-/* 保護ロック: ロックを掛けると鍵が一回転してからツルが下りて閉まる */
+/* 保護ロック: ロックを掛けると鍵が横に一回転（縦軸まわり）してからツルが下りて閉まる */
 .lock-toggle-icon {
+  display: inline-flex;
   flex-shrink: 0;
+  transform-origin: 50% 50%;
+}
+
+.lock-toggle-icon svg {
   overflow: visible;
-  transform-origin: 50% 60%;
 }
 
 .lock-toggle-icon .lock-shackle {
@@ -138,7 +142,7 @@ body,
 }
 
 .lock-toggle-icon.spin {
-  animation: lock-spin 0.45s cubic-bezier(0.45, 0, 0.3, 1);
+  animation: lock-spin 0.5s cubic-bezier(0.45, 0, 0.3, 1);
 }
 
 .lock-toggle-icon.spin .lock-shackle {
@@ -146,12 +150,12 @@ body,
 }
 
 @keyframes lock-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from { transform: perspective(60px) rotateY(0deg); }
+  to { transform: perspective(60px) rotateY(360deg); }
 }
 
 @keyframes lock-shackle-close {
-  0%, 55% { transform: translateY(-3.2px); }
+  0%, 62% { transform: translateY(-3.2px); }
   80% { transform: translateY(0.6px); }
   100% { transform: translateY(0); }
 }

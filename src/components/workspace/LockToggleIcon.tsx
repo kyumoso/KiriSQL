@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * 保護ロックのアイコン。ロックを掛けた瞬間に鍵がクルッと一回転し、
+ * 保護ロックのアイコン。ロックを掛けた瞬間に鍵が横にクルッと一回転し（縦軸まわり）、
  * 続けてツル（U 字の部分）が下りて閉まるアニメーションをする。
  * 解除するときはツルが持ち上がるだけ。形は lucide の Lock / LockOpen に合わせている。
  */
@@ -20,8 +20,8 @@ export function LockToggleIcon({ locked, size = 14 }: { locked: boolean; size?: 
   }, [locked]);
 
   return (
+    <span className={`lock-toggle-icon ${locked ? "locked" : "unlocked"} ${spinning ? "spin" : ""}`}>
     <svg
-      className={`lock-toggle-icon ${locked ? "locked" : "unlocked"} ${spinning ? "spin" : ""}`}
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -43,5 +43,6 @@ export function LockToggleIcon({ locked, size = 14 }: { locked: boolean; size?: 
       </g>
       <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
     </svg>
+    </span>
   );
 }
