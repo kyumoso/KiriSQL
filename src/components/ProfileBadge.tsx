@@ -1,17 +1,17 @@
-import { useColorLabels } from "../context/ColorLabelsContext";
-import { profileEnvLabel, type ConnectionProfile } from "../types";
+import { useEnvColors } from "../context/EnvColorsContext";
+import { ENV_META, resolveProfileAccent, type ConnectionProfile } from "../types";
 
-/**
- * 接続のラベル（開発 / 検証 / 本番）。識別カラーに割り当てた環境区分を、その色のバッジで出す。
- * 割り当てのない色の接続には何も出さない。
- */
+/** 接続の環境区分ラベル（開発 / 検証 / 本番）。その接続の識別カラーで表示する */
 export function ProfileBadge({ profile }: { profile: ConnectionProfile }) {
-  const labels = useColorLabels();
-  const lab = profileEnvLabel(profile, labels);
-  if (!lab) return null;
+  const envColors = useEnvColors();
+  const meta = ENV_META[profile.environment];
+  if (!meta) return null;
   return (
-    <span className={`env-badge env-${lab.env}`} style={{ background: lab.color }}>
-      {lab.text}
+    <span
+      className={`env-badge env-${profile.environment}`}
+      style={{ background: resolveProfileAccent(profile, envColors) }}
+    >
+      {meta.label}
     </span>
   );
 }

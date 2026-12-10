@@ -1,6 +1,7 @@
 import { PanelLeft, Plus, Table2, X } from "lucide-react";
 import { useConnections } from "../../context/ConnectionsContext";
 import { resolveProfileAccent, type SqlTabDoc } from "../../types";
+import { useEnvColors } from "../../context/EnvColorsContext";
 
 interface Props {
   tabs: SqlTabDoc[];
@@ -15,6 +16,7 @@ interface Props {
 /** ドキュメントタブの列（Query-1 / テーブル名 / ER図 ...） */
 export function DocTabBar({ tabs, activeTabId, sidebarVisible, onShowSidebar, onSelectTab, onCloseTab, onAddTab }: Props) {
   const { profiles } = useConnections();
+  const envColors = useEnvColors();
   return (
     <div className="doc-tab-bar">
       {!sidebarVisible && (
@@ -24,7 +26,7 @@ export function DocTabBar({ tabs, activeTabId, sidebarVisible, onShowSidebar, on
       )}
       {tabs.map((t) => {
         const p = profiles.find((x) => x.id === t.boundProfileId);
-        const accent = p ? resolveProfileAccent(p) : undefined;
+        const accent = p ? resolveProfileAccent(p, envColors) : undefined;
         return (
           <div
             key={t.id}

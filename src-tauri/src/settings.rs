@@ -64,28 +64,22 @@ impl Default for UpdateSettings {
     }
 }
 
-/// 識別カラーに割り当てる環境区分（接続一覧のラベル・本番の安全確認に使う）
+/// 識別カラー「自動」の接続に使う、環境区分ごとの色
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct ColorLabel {
-    /// "green" | "amber" | "red" | "blue" | "purple" | "teal" | "pink"
-    pub color: String,
-    /// "dev" | "staging" | "prod"
-    pub env: String,
+pub struct EnvColors {
+    pub dev: String,
+    pub staging: String,
+    pub prod: String,
 }
 
-impl Default for ColorLabel {
+impl Default for EnvColors {
     fn default() -> Self {
-        Self { color: String::new(), env: String::new() }
+        Self { dev: "green".into(), staging: "amber".into(), prod: "red".into() }
     }
 }
 
-fn default_color_labels() -> Vec<ColorLabel> {
-    [("green", "dev"), ("amber", "staging"), ("red", "prod"), ("blue", "dev"), ("purple", "staging"), ("teal", "dev"), ("pink", "staging")]
-        .iter()
-        .map(|(c, e)| ColorLabel { color: c.to_string(), env: e.to_string() })
-        .collect()
-}
+const COLOR_KEYS: [&str; 7] = ["green", "amber", "red", "blue", "purple", "teal", "pink"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -95,7 +89,7 @@ pub struct AppSettings {
     pub format: FormatSettings,
     pub execution: ExecutionSettings,
     pub updates: UpdateSettings,
-    pub color_labels: Vec<ColorLabel>,
+    pub env_colors: EnvColors,
 }
 
 impl Default for AppSettings {
@@ -106,7 +100,7 @@ impl Default for AppSettings {
             format: FormatSettings::default(),
             execution: ExecutionSettings::default(),
             updates: UpdateSettings::default(),
-            color_labels: default_color_labels(),
+            env_colors: EnvColors::default(),
         }
     }
 }
@@ -129,19 +123,17 @@ impl AppSettings {
         }
         s.format.indent_width = s.format.indent_width.clamp(1, 8);
         s.execution.timeout_secs = s.execution.timeout_secs.min(MAX_TIMEOUT_SECS);
-        // 全色そろえ、知らない色・環境は捨てる
-        s.color_labels = default_color_labels()
-            .into_iter()
-            .map(|d| {
-                let env = self
-                    .color_labels
-                    .iter()
-                    .find(|x| x.color == d.color && matches!(x.env.as_str(), "dev" | "staging" | "prod"))
-                    .map(|x| x.env.clone())
-                    .unwrap_or(d.env);
-                ColorLabel { color: d.color, env }
-            })
-            .collect();
+        // 知らない色は既定の色に戻す
+        let d = EnvColors::default();
+        for (v, def) in [
+            (&mut s.env_colors.dev, d.dev),
+            (&mut s.env_colors.staging, d.staging),
+            (&mut s.env_colors.prod, d.prod),
+        ] {
+            if !COLOR_KEYS.contains(&v.as_str()) {
+                *v = def;
+            }
+        }
         s
     }
 
@@ -210,19 +202,14 @@ mod tests {
         assert_eq!(n.one_password.cli_path, "/x/op");
         let mut t = AppSettings::default();
         t.execution.timeout_secs = 30;
-        // 識別カラーの環境区分: 欠けた色・不正値は既定値 (green=開発 / amber=検証 / red=本番 ...) で補う
-        assert_eq!(t.color_labels.len(), 7);
-        let c: AppSettings =
-            serde_json::from_str(r#"{"colorLabels":[{"color":"blue","env":"prod"},{"color":"red","env":"bogus"},{"color":"x","env":"dev"}]}"#)
-                .unwrap();
+        // 「自動」の色: 欠けた項目・知らない色は既定 (開発=green / 検証=amber / 本番=red) に戻す
+        let c: AppSettings = serde_json::from_str(r#"{"envColors":{"dev":"blue","prod":"bogus"}}"#).unwrap();
         let n = c.normalized();
-        assert_eq!(n.color_labels.len(), 7);
-        let env_of = |k: &str| n.color_labels.iter().find(|l| l.color == k).unwrap().env.clone();
-        assert_eq!(env_of("blue"), "prod");
-        assert_eq!(env_of("red"), "prod");
-        assert_eq!(env_of("green"), "dev");
+        assert_eq!(n.env_colors.dev, "blue");
+        assert_eq!(n.env_colors.staging, "amber");
+        assert_eq!(n.env_colors.prod, "red");
         let d: AppSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(d.color_labels, default_color_labels());
+        assert_eq!(d.env_colors, EnvColors::default());
         assert_eq!(t.statement_timeout(), Some(Duration::from_secs(30)));
     }
 }

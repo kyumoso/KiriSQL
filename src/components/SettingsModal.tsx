@@ -15,11 +15,11 @@ import { formatBasicSql } from "../excelClipboard";
 import type { ThemeMode } from "../hooks/useThemeMode";
 import { OnePasswordIcon } from "./OnePasswordIcon";
 import {
+  COLOR_KEYS,
   COLOR_NAMES,
   ENV_META,
   colorHex,
   type AppSettings,
-  type EnvTag,
   type KeywordCase,
   type OnePasswordCheck,
 } from "../types";
@@ -183,36 +183,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Tags size={14} /> 識別カラー
                 </div>
                 <div className="form-hint">
-                  接続設定で選ぶ識別カラーごとに、環境区分（ラベル）を決めます。
-                  接続一覧などにはこのラベルが色付きで表示されます。
-                  「本番」にした色の接続では、更新・削除などの SQL を実行する前に確認を出し、
-                  TLS に失敗しても暗号化なしの接続に切り替えません。
+                  接続設定で識別カラーを「自動」にした接続は、環境区分ごとにここで決めた色になります。
+                  接続一覧などの環境区分ラベルもこの色で表示されます。
                 </div>
                 <div className="color-label-table">
-                  {draft.colorLabels.map((cl) => (
-                    <div key={cl.color} className="color-label-row">
-                      <span className="swatch-dot" style={{ backgroundColor: colorHex(cl.color) }} />
-                      <span className="color-label-name">{COLOR_NAMES[cl.color]}</span>
-                      <select
-                        aria-label={`${COLOR_NAMES[cl.color]} の環境区分`}
-                        value={cl.env}
-                        onChange={(e) => {
-                          const env = e.target.value as EnvTag;
-                          setDraft((d) => ({
-                            ...d,
-                            colorLabels: d.colorLabels.map((x) =>
-                              x.color === cl.color ? { ...x, env } : x
-                            ),
-                          }));
-                        }}
+                  {(["dev", "staging", "prod"] as const).map((env) => (
+                    <div key={env} className="color-label-row">
+                      <span
+                        className="env-badge color-label-env"
+                        style={{ background: colorHex(draft.envColors[env]) }}
                       >
-                        <option value="dev">開発</option>
-                        <option value="staging">検証</option>
-                        <option value="prod">本番</option>
-                      </select>
-                      <span className="env-badge" style={{ background: colorHex(cl.color) }}>
-                        {ENV_META[cl.env].label}
+                        {ENV_META[env].label}
                       </span>
+                      <div className="color-swatch-row">
+                        {COLOR_KEYS.map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={`color-swatch-btn ${draft.envColors[env] === key ? "selected" : ""}`}
+                            title={COLOR_NAMES[key]}
+                            onClick={() =>
+                              setDraft((d) => ({ ...d, envColors: { ...d.envColors, [env]: key } }))
+                            }
+                          >
+                            <span className="swatch-dot" style={{ backgroundColor: colorHex(key) }} />
+                            <span>{COLOR_NAMES[key]}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>

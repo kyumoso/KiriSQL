@@ -11,7 +11,7 @@ import { HistoryModal } from "./components/HistoryModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
 import { SettingsModal, type SettingsCategory } from "./components/SettingsModal";
-import { ColorLabelsContext } from "./context/ColorLabelsContext";
+import { EnvColorsContext } from "./context/EnvColorsContext";
 import { SqlBatchRunModal } from "./components/SqlBatchRunModal";
 import { SqlCompareModal } from "./components/SqlCompareModal";
 import { SqlDumpModal } from "./components/SqlDumpModal";
@@ -46,8 +46,6 @@ import { useThemeMode } from "./hooks/useThemeMode";
 import { useWorkspaceTabs } from "./hooks/useWorkspaceTabs";
 import {
   resolveProfileAccent,
-  syncProfileEnvironments,
-  type AppSettings,
   type ConnectionProfile,
   type HistoryEntry,
   type SchemaSnapshot,
@@ -94,11 +92,6 @@ const Workspace: React.FC = () => {
     setSettingsCategory(category);
     modals.openModal("settings");
   };
-  const saveSettingsAndSyncProfiles = async (next: AppSettings) => {
-    await saveAppSettings(next);
-    const synced = syncProfileEnvironments(profiles, next.colorLabels);
-    if (synced) await saveProfiles(synced);
-  };
   const tabs = useWorkspaceTabs();
   const { activeTab, updateActiveTab } = tabs;
   const tree = useSchemaTreeState();
@@ -128,7 +121,7 @@ const Workspace: React.FC = () => {
   }, [activeProfile, sessions]);
 
   const activeReadOnly = activeSession?.isReadOnly ?? activeProfile?.isReadOnly ?? false;
-  const activeAccent = activeProfile ? resolveProfileAccent(activeProfile) : undefined;
+  const activeAccent = activeProfile ? resolveProfileAccent(activeProfile, appSettings.envColors) : undefined;
 
   // カラム名 → 論理名（結果ペイン等のヘッダ表示用）
   const columnLogicalMap = useMemo(() => {
@@ -278,7 +271,7 @@ const Workspace: React.FC = () => {
   const ctxMenu = popups.ctxMenu;
 
   return (
-    <ColorLabelsContext.Provider value={appSettings.colorLabels}>
+    <EnvColorsContext.Provider value={appSettings.envColors}>
     <div className="app-shell">
       <TopBar
         hasProfile={!!activeProfile}
@@ -564,7 +557,7 @@ const Workspace: React.FC = () => {
           onChangeTheme={setThemeMode}
           onCheckUpdates={() => void checkForUpdates(false)}
           onePasswordProfileCount={profiles.filter((p) => p.onePasswordRef?.trim()).length}
-          onSave={saveSettingsAndSyncProfiles}
+          onSave={saveAppSettings}
           initialCategory={settingsCategory}
           onClose={() => modals.closeModal("settings")}
         />
@@ -667,7 +660,7 @@ const Workspace: React.FC = () => {
 
       <WindowResizeEdges />
     </div>
-    </ColorLabelsContext.Provider>
+    </EnvColorsContext.Provider>
   );
 };
 

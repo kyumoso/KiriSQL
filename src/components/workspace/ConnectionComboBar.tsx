@@ -3,6 +3,7 @@ import { useConnections } from "../../context/ConnectionsContext";
 import { resolveProfileAccent, type ConnectionProfile, type SchemaSnapshot } from "../../types";
 import { ConnectionStatusPill, engineLabel, statusDotClass } from "./ConnectionStatusPill";
 import { ProfileBadge } from "../ProfileBadge";
+import { useEnvColors } from "../../context/EnvColorsContext";
 
 interface Props {
   activeProfile: ConnectionProfile | null;
@@ -25,6 +26,7 @@ export function ConnectionComboBar({
   onPickProfile,
   onOpenConnections,
 }: Props) {
+  const envColors = useEnvColors();
   const { profiles, sessions, connectingIds } = useConnections();
   const activeBusy = activeProfile ? !!connectingIds[activeProfile.id] : false;
 
@@ -42,7 +44,7 @@ export function ConnectionComboBar({
             <Database
               size={14}
               style={{
-                color: activeProfile ? resolveProfileAccent(activeProfile) : "#3b88e8",
+                color: activeProfile ? resolveProfileAccent(activeProfile, envColors) : "#3b88e8",
                 opacity: activeSession ? 1 : 0.55,
                 flexShrink: 0,
               }}
@@ -94,7 +96,7 @@ export function ConnectionComboBar({
                     <Database
                       size={13}
                       style={{
-                        color: resolveProfileAccent(p),
+                        color: resolveProfileAccent(p, envColors),
                         opacity: isConn ? 1 : 0.55,
                       }}
                     />
