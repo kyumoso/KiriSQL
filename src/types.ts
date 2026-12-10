@@ -339,3 +339,31 @@ export interface OnePasswordCheck {
   version: string;
   vaults: string[];
 }
+
+/** CSV / Excel 取り込み: 読み込んだファイル */
+export interface ImportSource {
+  kind: "text" | "workbook";
+  text: string | null;
+  encoding: string | null;
+  sheets: { name: string; rows: string[][] }[];
+}
+
+export interface ImportRowError {
+  rowIndex: number;
+  message: string;
+}
+
+export interface ImportReport {
+  inserted: number;
+  failedCount: number;
+  errors: ImportRowError[];
+  rolledBack: boolean;
+  cancelled: boolean;
+}
+
+export interface ImportProgressEvent {
+  jobId: string;
+  processed: number;
+  total: number;
+  failed: number;
+}

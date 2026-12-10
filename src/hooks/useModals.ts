@@ -5,6 +5,7 @@ export type ModalName =
   | "connections"
   | "tableSearch"
   | "csv"
+  | "tableImport"
   | "batchRun"
   | "dump"
   | "compare"

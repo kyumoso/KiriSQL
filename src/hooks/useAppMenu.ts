@@ -8,6 +8,7 @@ export type AppMenuActionId =
   | "open_sql"
   | "batch_run_files"
   | "save_sql"
+  | "import_table_data"
   | "open_conn"
   | "import_conn"
   | "export_conn"

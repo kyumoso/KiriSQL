@@ -131,6 +131,22 @@ export const api = {
   ) => invoke<void>("export_delimited", { path, columns, rows, isTsv }),
   getFileSize: (path: string) => invoke<number>("get_file_size", { path }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  loadImportFile: (path: string) =>
+    invoke<import("./types").ImportSource>("load_import_file", { path }),
+  importTableRows: (params: {
+    profileId: string;
+    jobId: string;
+    schema: string;
+    table: string;
+    columns: string[];
+    rows: (string | null)[][];
+    skipErrors: boolean;
+  }) => invoke<import("./types").ImportReport>("import_table_rows", params),
+  cancelTableImport: (jobId: string) => invoke<void>("cancel_table_import", { jobId }),
+  onTableImportProgress: (
+    cb: (ev: import("./types").ImportProgressEvent) => void
+  ): Promise<UnlistenFn> =>
+    listen<import("./types").ImportProgressEvent>("table-import-progress", (e) => cb(e.payload)),
   writeTextFile: (path: string, content: string) =>
     invoke<void>("write_text_file", { path, content }),
   openHelpHtml: () => invoke<void>("open_help_html"),

@@ -31,6 +31,8 @@ dirs = "6"
 # Excel 向けの書式付きコピー: WebView の Clipboard API を通さず OS のクリップボードへ HTML を直接書く
 arboard = { version = "3", default-features = false }
 tauri-plugin-window-state = "2"
+calamine = { version = "0.40.0", features = ["dates"] }
+encoding_rs = "0.8.44"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
