@@ -5,6 +5,7 @@ mod main_geometry;
 mod models;
 mod onepassword;
 mod processes;
+mod result_store;
 mod settings;
 mod share;
 mod snippets;
@@ -27,19 +28,36 @@ use tauri::{AppHandle, State};
 /// HTML とプレーンテキストを OS のクリップボードへ同時に書く。
 /// WebView の navigator.clipboard.write は HTML を書き換える (macOS WebKit が <style> を落とす) ため、
 /// Excel に罫線やヘッダ色を渡すときはこちらを使う。
-#[tauri::command]
-fn write_clipboard_html(html: String, text: String) -> Result<(), String> {
-    // Linux (X11/Wayland) では Clipboard を破棄すると内容も消えるので、アプリ終了まで持ち続ける
+/// OS のクリップボードに書く。Linux (X11/Wayland) では Clipboard を破棄すると内容も消えるので、アプリ終了まで持ち続ける
+fn write_clipboard(payload: result_store::ClipboardPayload) -> Result<(), String> {
     static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
     let mut guard = CLIPBOARD.lock().map_err(|_| "クリップボードのロックに失敗しました".to_string())?;
     if guard.is_none() {
         *guard = Some(arboard::Clipboard::new().map_err(|e| format!("クリップボードを開けません: {e}"))?);
     }
-    guard
-        .as_mut()
-        .expect("clipboard initialized above")
-        .set_html(html, Some(text))
-        .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+    let cb = guard.as_mut().expect("clipboard initialized above");
+    match payload {
+        result_store::ClipboardPayload::Html { html, text } => cb.set_html(html, Some(text)),
+        result_store::ClipboardPayload::Text(text) => cb.set_text(text),
+    }
+    .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+}
+
+#[tauri::command]
+fn write_clipboard_html(html: String, text: String) -> Result<(), String> {
+    write_clipboard(result_store::ClipboardPayload::Html { html, text })
+}
+
+/// Rust 側に保管している実行結果から、画面で見えている順・選んだ範囲をコピー形式に組み立てて書く
+#[tauri::command]
+async fn copy_result(request: result_store::CopyResultRequest) -> Result<result_store::CopyResultResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (payload, resp) = result_store::build_copy(&request)?;
+        write_clipboard(payload)?;
+        Ok(resp)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -403,6 +421,51 @@ fn export_xlsx(
     include_logical_headers: bool,
 ) -> Result<(), String> {
     export::export_xlsx(&path, &sheets, include_logical_headers)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredSheetInput {
+    sheet_title: String,
+    result_id: String,
+    logical_headers: Vec<String>,
+}
+
+/// Rust 側に保管している実行結果を Excel に保存する（画面から行を送らない）
+#[tauri::command]
+async fn export_xlsx_stored(
+    path: String,
+    sheets: Vec<StoredSheetInput>,
+    include_logical_headers: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let inputs = sheets
+            .into_iter()
+            .map(|s| {
+                let (columns, rows) = result_store::columns_and_rows(&s.result_id)?;
+                Ok(XlsxSheetInput {
+                    sheet_title: s.sheet_title,
+                    columns,
+                    logical_headers: s.logical_headers,
+                    rows,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        export::export_xlsx(&path, &inputs, include_logical_headers)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Rust 側に保管している実行結果を CSV / TSV に保存する（画面から行を送らない）
+#[tauri::command]
+async fn export_delimited_stored(path: String, result_id: String, is_tsv: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (columns, rows) = result_store::columns_and_rows(&result_id)?;
+        export::export_delimited(&path, &columns, &rows, is_tsv)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -806,6 +869,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             write_clipboard_html,
+            copy_result,
+            export_xlsx_stored,
+            export_delimited_stored,
             load_profiles,
             import_legacy_profiles,
             save_profiles,

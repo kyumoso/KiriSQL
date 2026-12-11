@@ -120,6 +120,8 @@ export interface BatchStatementItem {
   sql: string;
   preview: string;
   result: QueryResult;
+  /** 行を Rust 側にも保管しているときの ID（コピー・ファイル出力で行を送り返さずに済む） */
+  resultId?: string;
 }
 
 export type TransactionState = "open" | "closed" | "unknown";

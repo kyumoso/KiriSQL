@@ -138,6 +138,27 @@ export const api = {
     rows: (string | null)[][],
     isTsv: boolean
   ) => invoke<void>("export_delimited", { path, columns, rows, isTsv }),
+  /** 行を Rust 側に保管している結果のコピー（result_store.rs）。保管が無ければ RESULT_NOT_STORED を含むエラー */
+  copyResult: (request: {
+    resultId: string;
+    rowIndices: number[] | null;
+    colIndices: number[] | null;
+    edits: [number, number, string | null][];
+    insertedRows: (string | null)[][];
+    format: string;
+    engine: import("./types").DbEngine;
+    tableName: string | null;
+    keyColumns: string[];
+    logicalHeaders: string[];
+    includeLogicalRow: boolean;
+  }) => invoke<{ rows: number; cols: number }>("copy_result", { request }),
+  exportXlsxStored: (
+    path: string,
+    sheets: { sheetTitle: string; resultId: string; logicalHeaders: string[] }[],
+    includeLogicalHeaders: boolean
+  ) => invoke<void>("export_xlsx_stored", { path, sheets, includeLogicalHeaders }),
+  exportDelimitedStored: (path: string, resultId: string, isTsv: boolean) =>
+    invoke<void>("export_delimited_stored", { path, resultId, isTsv }),
   getFileSize: (path: string) => invoke<number>("get_file_size", { path }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   loadImportFile: (path: string) =>
@@ -188,3 +209,6 @@ export const api = {
     filters?: { name: string; extensions: string[] }[]
   ) => save({ defaultPath, filters }),
 };
+
+/** Rust 側に結果の行が残っていないときのエラー文言（result_store.rs の NOT_FOUND と同じ） */
+export const RESULT_NOT_STORED = "結果がアプリ内に残っていません";
