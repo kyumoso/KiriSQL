@@ -1,3 +1,4 @@
+mod data_diff;
 mod db;
 mod export;
 mod main_geometry;
@@ -296,6 +297,45 @@ async fn execute_dml_batch(
     job_id: Option<String>,
 ) -> Result<usize, String> {
     db::execute_dml_batch(&app, &state, &profile_id, statements, job_id).await
+}
+
+#[tauri::command]
+async fn run_data_diff(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: data_diff::DataDiffRequest,
+) -> Result<data_diff::DataDiffResponse, String> {
+    data_diff::run_data_diff(&app, &state, request).await
+}
+
+#[tauri::command]
+async fn cancel_data_diff(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    data_diff::cancel_data_diff(&state, &job_id).await;
+    Ok(())
+}
+
+/// 同期 SQL の全文（コピー用）
+#[tauri::command]
+fn data_diff_sql_text(diff_id: String) -> Result<String, String> {
+    Ok(data_diff::stored_stmts(&diff_id)?.join("\n"))
+}
+
+/// 同期 SQL の全文を比較先へ反映する（文は Rust 側に残してあるものを使う）
+#[tauri::command]
+async fn apply_data_diff(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    diff_id: String,
+    job_id: Option<String>,
+) -> Result<usize, String> {
+    let stmts = data_diff::stored_stmts(&diff_id)?;
+    db::execute_dml_batch(&app, &state, &profile_id, (*stmts).clone(), job_id).await
+}
+
+#[tauri::command]
+fn release_data_diff() {
+    data_diff::release_data_diff();
 }
 
 #[tauri::command]
@@ -790,6 +830,11 @@ pub fn run() {
             execute_sql_files_batch,
             cancel_file_batch,
             execute_dml_batch,
+            run_data_diff,
+            cancel_data_diff,
+            data_diff_sql_text,
+            apply_data_diff,
+            release_data_diff,
             execute_explain,
             list_server_processes,
             kill_server_process,
