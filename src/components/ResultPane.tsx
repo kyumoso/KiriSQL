@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RESULT_NOT_STORED } from "../api";
+import { sortRowIndices } from "../resultSort";
 import {
   ArrowDown,
   ArrowUp,
@@ -338,31 +339,12 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       }
     });
 
-    if (sortCol !== null && sortCol >= 0 && sortCol < currentSheet.result.columns.length) {
-      existing.sort((a, b) => {
-        const va = getCellValue(a, sortCol);
-        const vb = getCellValue(b, sortCol);
-        if (va === vb) return a - b;
-        if (va === null) return sortAsc ? 1 : -1;
-        if (vb === null) return sortAsc ? -1 : 1;
-        const na = Number(va);
-        const nb = Number(vb);
-        if (
-          va.trim() !== "" &&
-          vb.trim() !== "" &&
-          !Number.isNaN(na) &&
-          !Number.isNaN(nb) &&
-          !(va.length > 1 && va.startsWith("0") && !va.startsWith("0.")) &&
-          !(vb.length > 1 && vb.startsWith("0") && !vb.startsWith("0."))
-        ) {
-          return sortAsc ? na - nb : nb - na;
-        }
-        const cmp = va.localeCompare(vb, "ja", { numeric: true });
-        return sortAsc ? cmp : -cmp;
-      });
-    }
+    const sorted =
+      sortCol !== null && sortCol >= 0 && sortCol < currentSheet.result.columns.length
+        ? sortRowIndices(existing, (idx) => getCellValue(idx, sortCol), sortAsc)
+        : existing;
 
-    const out = [...existing];
+    const out = [...sorted];
     for (let i = 0; i < insertedRows.length; i++) {
       out.push(rawRowCount + i);
     }
