@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { RESULT_NOT_STORED } from "../api";
 import {
   ArrowDown,
   ArrowUp,
@@ -136,6 +137,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
           sql: b.sql,
           preview: b.preview,
           result: b.result,
+          resultId: b.resultId,
         })),
     [batch]
   );
@@ -601,9 +603,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     onToast("未コミットの編集内容をキャンセルしました。");
   };
 
-  const handleCopyExcel = async () => {
-    if (!currentSheet) return;
-    const allCols = currentSheet.result.columns;
+  /** ⌘C / コピーボタンの範囲（範囲選択があればその範囲、なければ結果全体）を列番号と行番号で返す */
+  const getCopyScopeIndices = () => {
+    const allCols = currentSheet?.result.columns ?? [];
     const useRange =
       normSel &&
       (selMode === "all" ||
@@ -612,14 +614,65 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         normSel.rMax > normSel.rMin ||
         normSel.cMax > normSel.cMin);
     const colIndices = useRange
-      ? Array.from(
-          { length: normSel.cMax - normSel.cMin + 1 },
-          (_, i) => normSel.cMin + i
-        )
+      ? Array.from({ length: normSel.cMax - normSel.cMin + 1 }, (_, i) => normSel.cMin + i)
       : allCols.map((_, i) => i);
     const visRows = useRange
       ? visibleBackingRows.slice(normSel.rMin, normSel.rMax + 1)
       : visibleBackingRows;
+    return { allCols, colIndices, visRows };
+  };
+
+  /**
+   * 行を Rust 側に保管している結果は、画面からは「どの行・列を、どの順で」だけを送り、
+   * コピー内容の組み立てとクリップボードへの書き込みを Rust で行う（大きな結果で画面が固まらない）。
+   * 保管が無い（古い結果・アプリ外の表示）ときは false を返すので、画面側の従来の方法でコピーする。
+   */
+  const copyViaRust = async (
+    format: ExtractorId,
+    extra: { tableName?: string | null; keyColumns?: string[] } = {}
+  ): Promise<boolean> => {
+    if (!currentSheet?.resultId) return false;
+    const { allCols, colIndices, visRows } = getCopyScopeIndices();
+    if (colIndices.length === 0) return true;
+    const total = rawRowCount + insertedRows.length;
+    const isAllRows = visRows.length === total && visRows.every((r, i) => r === i);
+    const isAllCols = colIndices.length === allCols.length && colIndices.every((c, i) => c === i);
+    const editList: [number, number, string | null][] = Object.entries(edits).map(([k, v]) => {
+      const [r, c] = k.split(":").map(Number);
+      return [r, c, v];
+    });
+    try {
+      const res = await api.copyResult({
+        resultId: currentSheet.resultId,
+        rowIndices: isAllRows ? null : visRows,
+        colIndices: isAllCols ? null : colIndices,
+        edits: editList,
+        insertedRows,
+        format,
+        engine,
+        tableName: extra.tableName ?? null,
+        keyColumns: extra.keyColumns ?? [],
+        logicalHeaders: colIndices.map((ci) => columnLogicalMap[allCols[ci].toLowerCase()] ?? ""),
+        includeLogicalRow: showLogical,
+      });
+      onToast(
+        format === "excel"
+          ? `Excel書式付きでコピーしました (${res.rows}行 × ${res.cols}列)`
+          : `${extractorLabel(format)} 形式でコピーしました (${res.rows}行 × ${res.cols}列)`
+      );
+      return true;
+    } catch (e) {
+      // 保管が消えていたら従来の方法でコピーする
+      if (String(e).includes(RESULT_NOT_STORED)) return false;
+      onToast(`クリップボードへのコピーに失敗しました: ${String(e)}`);
+      return true;
+    }
+  };
+
+  const handleCopyExcel = async () => {
+    if (!currentSheet) return;
+    if (await copyViaRust("excel")) return;
+    const { allCols, colIndices, visRows } = getCopyScopeIndices();
     const cols = colIndices.map((ci) => allCols[ci]);
     const logical = cols.map((c) => columnLogicalMap[c.toLowerCase()] ?? "");
     const rows = visRows.map((bRow) =>
@@ -708,20 +761,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   /** ⌘C / コピーボタンと同じ範囲 (範囲選択があればその範囲、なければ結果全体) */
   const getCopyScopeMatrix = () => {
     if (!currentSheet) return { cols: [] as string[], rows: [] as (string | null)[][] };
-    const allCols = currentSheet.result.columns;
-    const useRange =
-      normSel &&
-      (selMode === "all" ||
-        selMode === "rows" ||
-        selMode === "columns" ||
-        normSel.rMax > normSel.rMin ||
-        normSel.cMax > normSel.cMin);
-    const colIndices = useRange
-      ? Array.from({ length: normSel.cMax - normSel.cMin + 1 }, (_, i) => normSel.cMin + i)
-      : allCols.map((_, i) => i);
-    const visRows = useRange
-      ? visibleBackingRows.slice(normSel.rMin, normSel.rMax + 1)
-      : visibleBackingRows;
+    const { allCols, colIndices, visRows } = getCopyScopeIndices();
     return {
       cols: colIndices.map((ci) => allCols[ci]),
       rows: visRows.map((bRow) => colIndices.map((ci) => getCellValue(bRow, ci))),
@@ -750,9 +790,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       await handleCopyExcel();
       return;
     }
+    const { tableName, keyColumns } = resolveCopyTarget();
+    if (await copyViaRust(format, { tableName, keyColumns })) return;
     const { cols, rows } = getCopyScopeMatrix();
     if (cols.length === 0) return;
-    const { tableName, keyColumns } = resolveCopyTarget();
     const text = extractText(format, {
       columns: cols,
       rows,
@@ -820,7 +861,26 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     );
     if (!path) return;
     try {
-      await api.exportXlsx(path, targetSheets, showLogical);
+      const src = allTabs ? sheets : currentSheet ? [currentSheet] : [];
+      // 行を Rust 側に保管している結果は、行を送らずに保存する
+      const storedOk =
+        src.every((s) => s.resultId) &&
+        (await api
+          .exportXlsxStored(
+            path,
+            src.map((s, i) => ({
+              sheetTitle: targetSheets[i].sheetTitle,
+              resultId: s.resultId!,
+              logicalHeaders: targetSheets[i].logicalHeaders,
+            })),
+            showLogical
+          )
+          .then(() => true)
+          .catch((e) => {
+            if (String(e).includes(RESULT_NOT_STORED)) return false;
+            throw e;
+          }));
+      if (!storedOk) await api.exportXlsx(path, targetSheets, showLogical);
       onToast(`Excel保存完了: ${path.split("/").pop()}`);
     } catch (e) {
       onToast(String(e));
@@ -835,12 +895,22 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     ]);
     if (!path) return;
     try {
-      await api.exportDelimited(
-        path,
-        currentSheet.result.columns,
-        currentSheet.result.rows,
-        isTsv
-      );
+      const storedOk =
+        !!currentSheet.resultId &&
+        (await api
+          .exportDelimitedStored(path, currentSheet.resultId, isTsv)
+          .then(() => true)
+          .catch((e) => {
+            if (String(e).includes(RESULT_NOT_STORED)) return false;
+            throw e;
+          }));
+      if (!storedOk)
+        await api.exportDelimited(
+          path,
+          currentSheet.result.columns,
+          currentSheet.result.rows,
+          isTsv
+        );
       onToast(`${ext.toUpperCase()}保存完了: ${path.split("/").pop()}`);
     } catch (e) {
       onToast(String(e));

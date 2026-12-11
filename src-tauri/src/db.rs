@@ -470,7 +470,7 @@ pub(crate) async fn read_whole_query_on_tab(
                 return Err(r.status_message);
             }
             on_progress(r.rows.len());
-            Ok((r.columns, r.rows))
+            Ok((r.columns, std::sync::Arc::try_unwrap(r.rows.0).unwrap_or_else(|a| (*a).clone())))
         }
     }
 }
@@ -565,7 +565,7 @@ async fn execute_raw_mysql(
                 QueryResult {
                     status_message: streamed_status_message(out_rows.len(), cut, ms),
                     columns: cols,
-                    rows: out_rows,
+                    rows: out_rows.into(),
                     affected_rows: None,
                     execution_time_ms: ms,
                     is_error: false,
@@ -574,7 +574,7 @@ async fn execute_raw_mysql(
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQL実行エラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -594,7 +594,7 @@ async fn execute_raw_mysql(
                 };
                 QueryResult {
                     columns: Vec::new(),
-                    rows: Vec::new(),
+                    rows: Vec::new().into(),
                     affected_rows: Some(aff),
                     status_message: msg,
                     execution_time_ms: ms,
@@ -604,7 +604,7 @@ async fn execute_raw_mysql(
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQL実行エラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -620,7 +620,7 @@ async fn execute_single_mysql(pool: &MySqlPool, sql: &str) -> QueryResult {
         Ok(mut conn) => execute_raw_mysql(&mut conn, sql, None).await,
         Err(e) => QueryResult {
             columns: Vec::new(),
-            rows: Vec::new(),
+            rows: Vec::new().into(),
             affected_rows: None,
             status_message: format!("MySQL接続取得エラー: {e}"),
             execution_time_ms: 0.0,
@@ -650,7 +650,7 @@ async fn execute_raw_pg(
                 QueryResult {
                     status_message: streamed_status_message(out_rows.len(), cut, ms),
                     columns: cols,
-                    rows: out_rows,
+                    rows: out_rows.into(),
                     affected_rows: None,
                     execution_time_ms: ms,
                     is_error: false,
@@ -659,7 +659,7 @@ async fn execute_raw_pg(
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQL実行エラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -679,7 +679,7 @@ async fn execute_raw_pg(
                 };
                 QueryResult {
                     columns: Vec::new(),
-                    rows: Vec::new(),
+                    rows: Vec::new().into(),
                     affected_rows: Some(aff),
                     status_message: msg,
                     execution_time_ms: ms,
@@ -689,7 +689,7 @@ async fn execute_raw_pg(
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQL実行エラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -705,7 +705,7 @@ async fn execute_single_pg(pool: &PgPool, sql: &str) -> QueryResult {
         Ok(mut conn) => execute_raw_pg(&mut conn, sql, None).await,
         Err(e) => QueryResult {
             columns: Vec::new(),
-            rows: Vec::new(),
+            rows: Vec::new().into(),
             affected_rows: None,
             status_message: format!("PostgreSQL接続取得エラー: {e}"),
             execution_time_ms: 0.0,
@@ -731,7 +731,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
             Err(e) => {
                 return QueryResult {
                     columns: Vec::new(),
-                    rows: Vec::new(),
+                    rows: Vec::new().into(),
                     affected_rows: None,
                     status_message: format!("SQLiteエラー: {e}"),
                     execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -776,7 +776,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                         Err(e) => {
                             return QueryResult {
                                 columns: Vec::new(),
-                                rows: Vec::new(),
+                                rows: Vec::new().into(),
                                 affected_rows: None,
                                 status_message: format!("SQLite読取エラー: {e}"),
                                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -799,7 +799,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                 };
                 QueryResult {
                     columns: cols,
-                    rows: out_rows,
+                    rows: out_rows.into(),
                     affected_rows: None,
                     status_message: msg,
                     execution_time_ms: ms,
@@ -809,7 +809,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQLiteエラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -823,7 +823,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
                 QueryResult {
                     columns: Vec::new(),
-                    rows: Vec::new(),
+                    rows: Vec::new().into(),
                     affected_rows: Some(aff as u64),
                     status_message: if aff > 0 {
                         format!("{aff} 件反映 ({ms:.1} ms)")
@@ -837,7 +837,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
             }
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQLiteエラー: {e}"),
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -858,7 +858,7 @@ async fn fetch_mysql_schema(
     let mut schemas = Vec::new();
     let db_res = execute_single_mysql(pool, "SHOW DATABASES;").await;
     if !db_res.is_error {
-        for r in db_res.rows {
+        for r in db_res.rows.iter().cloned() {
             if let Some(Some(name)) = r.first() {
                 if !name.is_empty() && !sys.contains(name.to_lowercase().as_str()) {
                     schemas.push(name.clone());
@@ -906,7 +906,7 @@ async fn fetch_mysql_schema(
     .await;
 
     let mut cols_map: HashMap<String, Vec<ColumnMeta>> = HashMap::new();
-    for r in c_res.rows {
+    for r in c_res.rows.iter().cloned() {
         let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
         let tn = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
         let cmt = r
@@ -928,7 +928,7 @@ async fn fetch_mysql_schema(
     }
 
     let mut fk_map: HashMap<String, Vec<ForeignKeyMeta>> = HashMap::new();
-    for r in fk_res.rows {
+    for r in fk_res.rows.iter().cloned() {
         let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
         let tn = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
         fk_map
@@ -943,7 +943,7 @@ async fn fetch_mysql_schema(
     }
 
     let mut tables = Vec::new();
-    for r in t_res.rows {
+    for r in t_res.rows.iter().cloned() {
         let sc = r.get(0).and_then(|x| x.clone()).unwrap_or_default();
         let Some(tn) = r.get(1).and_then(|x| x.clone()) else {
             continue;
@@ -1017,7 +1017,7 @@ async fn fetch_pg_schema(pool: &PgPool) -> Result<(Vec<String>, String, Vec<Tabl
     .await;
 
     let mut pk_set = HashSet::new();
-    for r in pk_res.rows {
+    for r in pk_res.rows.iter().cloned() {
         let s = r.get(0).and_then(|x| x.as_deref()).unwrap_or("");
         let t = r.get(1).and_then(|x| x.as_deref()).unwrap_or("");
         let c = r.get(2).and_then(|x| x.as_deref()).unwrap_or("");
@@ -1025,7 +1025,7 @@ async fn fetch_pg_schema(pool: &PgPool) -> Result<(Vec<String>, String, Vec<Tabl
     }
 
     let mut cols_map: HashMap<String, Vec<ColumnMeta>> = HashMap::new();
-    for r in c_res.rows {
+    for r in c_res.rows.iter().cloned() {
         let s = r.get(0).and_then(|x| x.clone()).unwrap_or_else(|| "public".to_string());
         let t = r.get(1).and_then(|x| x.clone()).unwrap_or_default();
         let c = r.get(2).and_then(|x| x.clone()).unwrap_or_default();
@@ -1047,7 +1047,7 @@ async fn fetch_pg_schema(pool: &PgPool) -> Result<(Vec<String>, String, Vec<Tabl
     let mut schemas = Vec::new();
     let mut seen = HashSet::new();
     let mut tables = Vec::new();
-    for r in t_res.rows {
+    for r in t_res.rows.iter().cloned() {
         let s = r.get(0).and_then(|x| x.clone()).unwrap_or_else(|| "public".to_string());
         let Some(t) = r.get(1).and_then(|x| x.clone()) else {
             continue;
@@ -1091,7 +1091,7 @@ fn fetch_sqlite_schema(conn: &SqliteConn) -> Result<(Vec<String>, String, Vec<Ta
         return Err(t_res.status_message);
     }
     let mut tables = Vec::new();
-    for r in t_res.rows {
+    for r in t_res.rows.iter().cloned() {
         let Some(name) = r.get(0).and_then(|x| x.clone()) else {
             continue;
         };
@@ -1104,7 +1104,7 @@ fn fetch_sqlite_schema(conn: &SqliteConn) -> Result<(Vec<String>, String, Vec<Ta
         let esc = name.replace('"', "\"\"");
         let col_res = execute_single_sqlite(conn, &format!("PRAGMA table_info(\"{esc}\");"), None);
         let mut columns = Vec::new();
-        for cr in col_res.rows {
+        for cr in col_res.rows.iter().cloned() {
             columns.push(ColumnMeta {
                 name: cr.get(1).and_then(|x| x.clone()).unwrap_or_default(),
                 data_type: cr.get(2).and_then(|x| x.clone()).unwrap_or_else(|| "TEXT".to_string()),
@@ -1116,7 +1116,7 @@ fn fetch_sqlite_schema(conn: &SqliteConn) -> Result<(Vec<String>, String, Vec<Ta
         }
         let fk_res = execute_single_sqlite(conn, &format!("PRAGMA foreign_key_list(\"{esc}\");"), None);
         let mut fks = Vec::new();
-        for fr in fk_res.rows {
+        for fr in fk_res.rows.iter().cloned() {
             fks.push(ForeignKeyMeta {
                 constraint_name: format!("fk_{}", fr.get(0).and_then(|x| x.as_deref()).unwrap_or("0")),
                 source_column: fr.get(3).and_then(|x| x.clone()).unwrap_or_default(),
@@ -1542,6 +1542,7 @@ pub async fn connect_profile(
 }
 
 pub async fn close_tab_connection(state: &AppState, profile_id: &str, tab_id: &str) {
+    crate::result_store::release_tab(profile_id, tab_id);
     let arc = state.sessions.lock().await.get(profile_id).cloned();
     if let Some(arc) = arc {
         let (removed_mysql, removed_pg) = {
@@ -1566,6 +1567,7 @@ pub async fn close_tab_connection(state: &AppState, profile_id: &str, tab_id: &s
 }
 
 pub async fn disconnect_profile(state: &AppState, profile_id: &str) {
+    crate::result_store::release_profile(profile_id);
     let removed = state.sessions.lock().await.remove(profile_id);
     if let Some(arc) = removed {
         let mut sess = arc.lock().await;
@@ -2139,7 +2141,7 @@ async fn build_pg_table_ddl(pool: &PgPool, schema: &str, table_name: &str) -> St
         .collect();
 
     let mut defs: Vec<String> = Vec::new();
-    for r in &col_res.rows {
+    for r in col_res.rows.iter() {
         let col_name = r.get(0).and_then(|x| x.as_deref()).unwrap_or("");
         let udt = r.get(1).and_then(|x| x.as_deref()).unwrap_or("text");
         let char_len = r.get(2).and_then(|x| x.as_deref());
@@ -2190,7 +2192,7 @@ async fn build_pg_table_ddl(pool: &PgPool, schema: &str, table_name: &str) -> St
 fn blocked_result(msg: &str) -> QueryResult {
     QueryResult {
         columns: Vec::new(),
-        rows: Vec::new(),
+        rows: Vec::new().into(),
         affected_rows: None,
         status_message: msg.to_string(),
         execution_time_ms: 0.0,
@@ -2615,7 +2617,7 @@ pub async fn execute_sql_batch(
         let res_opt: Option<QueryResult> = if let Some(msg) = ro_err {
             Some(QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: msg,
                 execution_time_ms: 0.0,
@@ -2665,7 +2667,7 @@ pub async fn execute_sql_batch(
                     }
                     Err(e) => QueryResult {
                         columns: Vec::new(),
-                        rows: Vec::new(),
+                        rows: Vec::new().into(),
                         affected_rows: None,
                         status_message: format!("SQLiteロックエラー: {e}"),
                         execution_time_ms: 0.0,
@@ -2709,11 +2711,12 @@ pub async fn execute_sql_batch(
                 log_reason
             ));
             items.push(BatchStatementItem {
+                result_id: None,
                 sql: span.statement.clone(),
                 preview,
                 result: QueryResult {
                     columns: Vec::new(),
-                    rows: Vec::new(),
+                    rows: Vec::new().into(),
                     affected_rows: None,
                     status_message,
                     execution_time_ms: 0.0,
@@ -2758,6 +2761,7 @@ pub async fn execute_sql_batch(
             sql: span.statement.clone(),
             preview,
             result: res,
+            result_id: None,
         });
 
         if is_err && stop_on_error {
@@ -2886,6 +2890,22 @@ pub async fn execute_sql_batch(
             done: true,
         },
     );
+
+    // 表になった結果は Rust 側にも残し、コピー・ファイル出力で行を送り返さずに済むようにする（行は共有でコピーしない）
+    let stored: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| !it.result.is_error && !it.result.columns.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let ids = crate::result_store::replace_tab(
+        profile_id,
+        tab_id,
+        stored.iter().map(|&i| (items[i].result.columns.clone(), items[i].result.rows.clone())).collect(),
+    );
+    for (i, id) in stored.into_iter().zip(ids) {
+        items[i].result_id = Some(id);
+    }
 
     Ok(BatchExecutionResponse {
         items,
@@ -3058,7 +3078,7 @@ pub async fn execute_sql_files_batch(
                     }
                     Err(msg) => QueryResult {
                         columns: Vec::new(),
-                        rows: Vec::new(),
+                        rows: Vec::new().into(),
                         affected_rows: None,
                         status_message: msg,
                         execution_time_ms: 0.0,
@@ -3268,7 +3288,7 @@ async fn run_driver_sql(driver: &DriverHandle, sql: &str) -> QueryResult {
             Ok(guard) => execute_single_sqlite(&guard, sql, None),
             Err(e) => QueryResult {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Vec::new().into(),
                 affected_rows: None,
                 status_message: format!("SQLiteロックエラー: {e}"),
                 execution_time_ms: 0.0,
@@ -3629,7 +3649,7 @@ pub async fn generate_sql_dump(
                         out.push_str(&format!("INSERT INTO {fq} ({col_list}) VALUES\n{tuples};\n"));
                     }
                 } else {
-                    for row in &data_res.rows {
+                    for row in data_res.rows.iter() {
                         let vals = (0..data_res.columns.len())
                             .map(|i| esc_val(row.get(i).unwrap_or(&None)))
                             .collect::<Vec<_>>()
@@ -3982,7 +4002,7 @@ mod stream_rows_tests {
         // 途中で読むのをやめた後も、同じ接続で次のクエリが正しく動く
         let r2 = execute_raw_mysql(&mut conn, "SELECT 42 AS x", Some(10)).await;
         assert!(!r2.is_error, "{}", r2.status_message);
-        assert_eq!(r2.rows, vec![vec![Some("42".to_string())]]);
+        assert_eq!(*r2.rows, vec![vec![Some("42".to_string())]]);
 
         // ちょうど上限件数なら打ち切り扱いにしない
         let r3 = execute_raw_mysql(&mut conn, "SELECT 1 UNION ALL SELECT 2", Some(2)).await;
@@ -4001,7 +4021,7 @@ mod stream_rows_tests {
         assert_eq!(s.cut, Some(RowCut::Bytes));
         assert!(s.rows.len() < 50_000);
         let r5 = execute_raw_mysql(&mut conn, "SELECT 7", None).await;
-        assert_eq!(r5.rows, vec![vec![Some("7".to_string())]]);
+        assert_eq!(*r5.rows, vec![vec![Some("7".to_string())]]);
     }
 
     #[tokio::test]
@@ -4020,7 +4040,7 @@ mod stream_rows_tests {
 
         let r2 = execute_raw_pg(&mut conn, "SELECT 42 AS x", Some(10)).await;
         assert!(!r2.is_error, "{}", r2.status_message);
-        assert_eq!(r2.rows, vec![vec![Some("42".to_string())]]);
+        assert_eq!(*r2.rows, vec![vec![Some("42".to_string())]]);
 
         let r3 = execute_raw_pg(&mut conn, "SELECT 1 UNION ALL SELECT 2", Some(2)).await;
         assert_eq!(r3.rows.len(), 2);
@@ -4033,7 +4053,7 @@ mod stream_rows_tests {
         let s = stream_rows(&mut conn, SERIES_PG, None, 100_000, pg_cell_to_string).await.unwrap();
         assert_eq!(s.cut, Some(RowCut::Bytes));
         let r5 = execute_raw_pg(&mut conn, "SELECT 7", None).await;
-        assert_eq!(r5.rows, vec![vec![Some("7".to_string())]]);
+        assert_eq!(*r5.rows, vec![vec![Some("7".to_string())]]);
 
         // 取り出し途中で止めた後のトランザクションも正しく動く
         let b = execute_raw_pg(&mut conn, "BEGIN", None).await;
@@ -4132,7 +4152,7 @@ mod explain_json_tests {
     fn first_cell_json_rejects_non_json() {
         let mk = |cell: &str| QueryResult {
             columns: vec!["EXPLAIN".into()],
-            rows: vec![vec![Some(cell.to_string())]],
+            rows: vec![vec![Some(cell.to_string())]].into(),
             affected_rows: None,
             status_message: String::new(),
             execution_time_ms: 0.0,

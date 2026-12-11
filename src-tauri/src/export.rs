@@ -134,7 +134,7 @@ pub fn export_xlsx(
         for c in 0..col_count {
             let mut saw_val = false;
             let mut all_num = true;
-            for r in &sheet.rows {
+            for r in sheet.rows.iter() {
                 if let Some(Some(v)) = r.get(c) {
                     if !v.trim().is_empty() {
                         saw_val = true;

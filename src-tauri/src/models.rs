@@ -171,11 +171,47 @@ pub struct SchemaSnapshot {
     pub tls_disabled: bool,
 }
 
+/// 結果の行。画面へ送るのと同じ行を、コピー・ファイル出力のために Rust 側でも持ち続ける（result_store.rs）。
+/// 行をコピーせずに共有できるよう Arc で包む。JSON では今までどおりただの配列になる。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SharedRows(pub std::sync::Arc<Vec<Vec<Option<String>>>>);
+
+impl From<Vec<Vec<Option<String>>>> for SharedRows {
+    fn from(v: Vec<Vec<Option<String>>>) -> Self {
+        SharedRows(std::sync::Arc::new(v))
+    }
+}
+
+impl std::ops::Deref for SharedRows {
+    type Target = Vec<Vec<Option<String>>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl Serialize for SharedRows {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedRows {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Vec::<Vec<Option<String>>>::deserialize(d)?.into())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryResult {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
+    pub rows: SharedRows,
     pub affected_rows: Option<u64>,
     pub status_message: String,
     pub execution_time_ms: f64,
@@ -215,6 +251,9 @@ pub struct BatchStatementItem {
     pub sql: String,
     pub preview: String,
     pub result: QueryResult,
+    /// 行を Rust 側にも保管しているときの ID（result_store.rs。コピー・ファイル出力で行を送り返さずに済む）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,7 +379,7 @@ pub struct XlsxSheetInput {
     pub sheet_title: String,
     pub columns: Vec<String>,
     pub logical_headers: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
+    pub rows: SharedRows,
 }
 
 /// サーバー上の接続（MySQL: PROCESSLIST の1行 / PostgreSQL: pg_stat_activity の1行）
