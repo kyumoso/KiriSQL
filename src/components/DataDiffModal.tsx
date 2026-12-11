@@ -2,14 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Play, Square, X } from "lucide-react";
 import { api } from "../api";
 import { quoteIdent, quoteQualifiedTable } from "../excelClipboard";
-import {
-  buildPagedSelect,
-  computeDataDiff,
-  DIFF_DISPLAY_LIMIT,
-  DiffCancelled,
-  fetchAllInChunks,
-  type DiffEntry,
-} from "../dataDiff";
+import { DIFF_DISPLAY_LIMIT, type DataDiffProgress, type DiffEntry } from "../dataDiff";
 import type { DbEngine, DmlProgressEvent, TableMeta } from "../types";
 
 interface DataDiffModalProps {
@@ -43,8 +36,9 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
   const [columns, setColumns] = useState<string[]>([]);
   const [diffs, setDiffs] = useState<DiffEntry[]>([]);
   const [syncSql, setSyncSql] = useState<string>("");
-  // 反映には生成した文の配列をそのまま使う（値に改行を含むと表示用テキストの行分割では文が壊れるため）
-  const [syncStmts, setSyncStmts] = useState<string[]>([]);
+  // 同期SQLの全文は Rust 側に残っている。コピー・反映はこの ID で取り出す
+  const [diffId, setDiffId] = useState<string | null>(null);
+  const [stmtCount, setStmtCount] = useState<number>(0);
   const [busy, setBusy] = useState<boolean>(false);
   const [status, setStatus] = useState<string>("比較元テーブルと比較先テーブルを選んで実行してください。");
   const [syncProg, setSyncProg] = useState<DmlProgressEvent | null>(null);
@@ -53,6 +47,7 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
   // 比較（分割取得）中かどうかと、中止の指示
   const [diffing, setDiffing] = useState<boolean>(false);
   const cancelRef = useRef<boolean>(false);
+  const diffJobIdRef = useRef<string>("");
   const startTimeRef = useRef<number>(0);
 
   useEffect(() => {
@@ -67,9 +62,27 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
         unlisten = u;
       })
       .catch(() => {});
+    let unlistenDiff: (() => void) | undefined;
+    api
+      .onDataDiffProgress((ev: DataDiffProgress) => {
+        if (ev.jobId !== diffJobIdRef.current) return;
+        const fmt = (n: number | null) => (n === null ? "?" : n.toLocaleString("ja-JP"));
+        setStatus(
+          ev.phase === "compare"
+            ? `比較中... (比較元 ${fmt(ev.srcDone)} 行・比較先 ${fmt(ev.tgtDone)} 行)`
+            : `取得中... 比較元 ${fmt(ev.srcDone)} / ${fmt(ev.srcTotal)} 行・比較先 ${fmt(ev.tgtDone)} / ${fmt(ev.tgtTotal)} 行`
+        );
+      })
+      .then((u) => {
+        unlistenDiff = u;
+      })
+      .catch(() => {});
     return () => {
       cancelRef.current = true;
+      if (diffJobIdRef.current) api.cancelDataDiff(diffJobIdRef.current).catch(() => {});
+      api.releaseDataDiff().catch(() => {});
       unlisten?.();
+      unlistenDiff?.();
       api.closeTabConnection(profileId, "diff-src").catch(() => {});
       api.closeTabConnection(profileId, "diff-tgt").catch(() => {});
     };
@@ -97,7 +110,10 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
     setDiffs([]);
     setColumns([]);
     setSyncSql("");
-    setSyncStmts([]);
+    setDiffId(null);
+    setStmtCount(0);
+    const jobId = `diff-${Date.now()}`;
+    diffJobIdRef.current = jobId;
     try {
       const qSrc = quoteQualifiedTable(
         srcTbl.schema && srcTbl.schema !== "main" ? `${srcTbl.schema}.${srcTbl.name}` : srcTbl.name,
@@ -114,91 +130,41 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
         );
         return;
       }
-      // 大きいテーブルも全件を比べられるよう、主キー順に DIFF_CHUNK_ROWS 件ずつ分割して取得する。
-      // 取得上限はアプリ共通の設定を使わず、1 ページ分 + 1 件を個別に渡す（打ち切りを検知するため）。
-      const qPk = pkCols.map((c) => quoteIdent(c, engine));
-      const runOne = async (tabId: string, sql: string, maxRows: number) => {
-        const res = await api.executeSqlBatch({
-          profileId,
-          tabId,
-          fullText: sql,
-          selectedStart: null,
-          selectedEnd: null,
-          mode: "all",
-          stopOnError: true,
-          maxRows,
-        });
-        const r0 = res.items[0]?.result;
-        if (!r0 || r0.isError) throw new Error(r0?.statusMessage || "取得エラー");
-        return r0;
-      };
-      const countOf = async (tabId: string, qTbl: string) => {
-        const r0 = await runOne(tabId, `SELECT COUNT(*) FROM ${qTbl};`, 1);
-        return Number(r0.rows[0]?.[0] ?? 0);
-      };
-      const [srcTotal, tgtTotal] = await Promise.all([countOf("diff-src", qSrc), countOf("diff-tgt", qTgt)]);
-      let srcDone = 0;
-      let tgtDone = 0;
-      const fmt = (n: number) => n.toLocaleString("ja-JP");
-      const showProgress = () =>
-        setStatus(
-          `取得中... 比較元 ${fmt(srcDone)} / ${fmt(srcTotal)} 行・比較先 ${fmt(tgtDone)} / ${fmt(tgtTotal)} 行`
-        );
-      showProgress();
-      const fetchSide = (tabId: string, qTbl: string, onProgress: (n: number) => void) =>
-        fetchAllInChunks({
-          fetchPage: (offset, limit) => runOne(tabId, buildPagedSelect(qTbl, qPk, limit, offset), limit + 1),
-          onProgress: (n) => {
-            onProgress(n);
-            showProgress();
-          },
-          isCancelled: () => cancelRef.current,
-        });
-      const [resSrc, resTgt] = await Promise.all([
-        fetchSide("diff-src", qSrc, (n) => (srcDone = n)),
-        fetchSide("diff-tgt", qTgt, (n) => (tgtDone = n)),
-      ]);
-      // 0 行の結果には列名が付かないことがあるので、テーブル定義の列名で補う
-      if (resSrc.columns.length === 0) resSrc.columns = srcTbl.columns.map((c) => c.name);
-      if (resTgt.columns.length === 0) resTgt.columns = tgtTbl.columns.map((c) => c.name);
-      setStatus(`比較中... (比較元 ${fmt(resSrc.rows.length)} 行・比較先 ${fmt(resTgt.rows.length)} 行)`);
-      await new Promise((r) => setTimeout(r, 0));
-      const r = computeDataDiff({
-        src: resSrc,
-        tgt: resTgt,
-        pkCols,
-        engine,
+      // 取得・比較・同期SQLの生成は Rust 側で行う（全行を画面側へ送らない）
+      const r = await api.runDataDiff({
+        profileId,
+        jobId,
+        qSrc,
         qTgt,
+        pkCols,
+        srcColumns: srcTbl.columns.map((c) => c.name),
+        tgtColumns: tgtTbl.columns.map((c) => c.name),
+        displayLimit: DIFF_DISPLAY_LIMIT,
       });
-      if (!r.ok) {
-        setStatus(r.error);
-        return;
-      }
-      const outDiffs = r.diffs;
-      const stmts = r.stmts;
+      if (cancelRef.current) throw new Error("中止しました");
+      const fmt = (n: number) => n.toLocaleString("ja-JP");
       setColumns(r.columns);
       // 一覧・SQL欄は先頭だけ表示する（数十万件を描画すると画面が固まるため）。コピー・反映は全件
-      setDiffs(outDiffs.slice(0, DIFF_DISPLAY_LIMIT));
+      setDiffs(r.diffs);
       setSyncSql(
-        stmts.slice(0, DIFF_DISPLAY_LIMIT).join("\n") +
-          (stmts.length > DIFF_DISPLAY_LIMIT
-            ? `\n-- ……ほか ${fmt(stmts.length - DIFF_DISPLAY_LIMIT)} 文（表示は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 文のみ。コピー・反映は全 ${fmt(stmts.length)} 文）`
+        r.stmtsPreview.join("\n") +
+          (r.totalDiffs > DIFF_DISPLAY_LIMIT
+            ? `\n-- ……ほか ${fmt(r.totalDiffs - DIFF_DISPLAY_LIMIT)} 文（表示は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 文のみ。コピー・反映は全 ${fmt(r.totalDiffs)} 文）`
             : "")
       );
-      setSyncStmts(stmts);
+      setDiffId(r.totalDiffs > 0 ? r.diffId : null);
+      setStmtCount(r.totalDiffs);
       setStatus(
-        `比較完了 (${fmt(resSrc.rows.length)} 行 / ${fmt(resTgt.rows.length)} 行): 差分 ${fmt(outDiffs.length)} 件${
-          outDiffs.length > DIFF_DISPLAY_LIMIT ? `（一覧は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 件のみ表示）` : ""
-        } (追加 ${
-          outDiffs.filter((d) => d.kind === "added").length
-        } / 変更 ${outDiffs.filter((d) => d.kind === "changed").length} / 削除 ${
-          outDiffs.filter((d) => d.kind === "deleted").length
-        })`
+        `比較完了 (${fmt(r.srcRows)} 行 / ${fmt(r.tgtRows)} 行): 差分 ${fmt(r.totalDiffs)} 件${
+          r.totalDiffs > DIFF_DISPLAY_LIMIT ? `（一覧は先頭 ${fmt(DIFF_DISPLAY_LIMIT)} 件のみ表示）` : ""
+        } (追加 ${r.added} / 変更 ${r.changed} / 削除 ${r.deleted})`
       );
     } catch (e) {
-      if (e instanceof DiffCancelled) setStatus("比較を中止しました。");
-      else setStatus(`比較エラー: ${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === "中止しました") setStatus("比較を中止しました。");
+      else setStatus(`比較エラー: ${msg}`);
     } finally {
+      diffJobIdRef.current = "";
       setBusy(false);
       setDiffing(false);
     }
@@ -206,8 +172,7 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
 
   const handleApplySync = async () => {
     if (isReadOnly) return;
-    const stmts = syncStmts;
-    if (stmts.length === 0) return;
+    if (!diffId || stmtCount === 0) return;
     const jid = `diff-sync-${Date.now()}`;
     syncJobIdRef.current = jid;
     startTimeRef.current = Date.now();
@@ -215,13 +180,13 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
     setSyncProg({
       jobId: jid,
       currentIndex: 0,
-      totalCount: stmts.length,
+      totalCount: stmtCount,
       preview: "同期SQLを反映開始...",
       done: false,
     });
     setBusy(true);
     try {
-      const n = await api.executeDmlBatch(profileId, stmts, jid);
+      const n = await api.applyDataDiff(profileId, diffId, jid);
       onToast(`同期SQL (${n} 文) を反映しました。`);
       await runDiff();
     } catch (e) {
@@ -259,7 +224,13 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
             ))}
           </select>
           {diffing ? (
-            <button className="btn-secondary" onClick={() => (cancelRef.current = true)}>
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                cancelRef.current = true;
+                if (diffJobIdRef.current) api.cancelDataDiff(diffJobIdRef.current).catch(() => {});
+              }}
+            >
               <Square size={12} /> 中止 ({elapsedSec.toFixed(0)} 秒)
             </button>
           ) : (
@@ -289,7 +260,7 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
                       </strong>
                     </td>
                     {columns.map((_, ci) => {
-                      const isChg = d.changedCols.has(ci);
+                      const isChg = d.changedCols.includes(ci);
                       return (
                         <td key={ci} className={isChg ? "diff-cell-changed" : ""}>
                           {d.kind === "changed" && isChg
@@ -312,9 +283,14 @@ export const DataDiffModal: React.FC<DataDiffModalProps> = ({
                 <button
                   className="mini-pill"
                   onClick={async () => {
-                    if (syncStmts.length === 0) return;
-                    await navigator.clipboard.writeText(syncStmts.join("\n"));
-                    onToast("同期SQLをコピーしました。");
+                    if (!diffId) return;
+                    try {
+                      const text = await api.dataDiffSqlText(diffId);
+                      await navigator.clipboard.writeText(text);
+                      onToast("同期SQLをコピーしました。");
+                    } catch (e) {
+                      onToast(`コピーに失敗しました: ${String(e)}`);
+                    }
                   }}
                 >
                   <Copy size={12} /> コピー

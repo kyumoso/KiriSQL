@@ -167,6 +167,15 @@ export const api = {
     listen<FileBatchProgressEvent>("file-batch-progress", (e) => cb(e.payload)),
   onDumpProgress: (cb: (ev: DumpProgressEvent) => void): Promise<UnlistenFn> =>
     listen<DumpProgressEvent>("dump-progress", (e) => cb(e.payload)),
+  runDataDiff: (request: import("./dataDiff").DataDiffRequest) =>
+    invoke<import("./dataDiff").DataDiffResponse>("run_data_diff", { request }),
+  cancelDataDiff: (jobId: string) => invoke<void>("cancel_data_diff", { jobId }),
+  dataDiffSqlText: (diffId: string) => invoke<string>("data_diff_sql_text", { diffId }),
+  applyDataDiff: (profileId: string, diffId: string, jobId: string) =>
+    invoke<number>("apply_data_diff", { profileId, diffId, jobId }),
+  releaseDataDiff: () => invoke<void>("release_data_diff"),
+  onDataDiffProgress: (cb: (ev: import("./dataDiff").DataDiffProgress) => void): Promise<UnlistenFn> =>
+    listen<import("./dataDiff").DataDiffProgress>("data-diff-progress", (e) => cb(e.payload)),
   onDmlProgress: (cb: (ev: DmlProgressEvent) => void): Promise<UnlistenFn> =>
     listen<DmlProgressEvent>("dml-progress", (e) => cb(e.payload)),
   openFileDialog: (filters?: { name: string; extensions: string[] }[]) =>

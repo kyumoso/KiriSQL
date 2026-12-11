@@ -428,6 +428,112 @@ where
     Ok(StreamedRows { columns, rows, cut })
 }
 
+/// データ差分などで、表全体をタブ接続から読み込む（画面には送らず Rust 側で使う）。
+/// `on_progress` は読み込んだ行数を 5,000 行ごとに受け取る。`cancel` が立ったら途中でやめる。
+/// 合計 `max_bytes` を超えたら、比較を誤らないよう打ち切らずにエラーにする。
+pub(crate) async fn read_whole_query_on_tab(
+    state: &AppState,
+    profile_id: &str,
+    tab_id: &str,
+    sql: &str,
+    max_bytes: usize,
+    cancel: &AtomicBool,
+    on_progress: &mut (dyn FnMut(usize) + Send),
+) -> Result<(Vec<String>, Vec<Vec<Option<String>>>), String> {
+    let arc = state
+        .sessions
+        .lock()
+        .await
+        .get(profile_id)
+        .cloned()
+        .ok_or_else(|| "データベース未接続です。".to_string())?;
+    let engine = arc.lock().await.profile.engine.clone();
+    match engine {
+        DbEngine::Mysql => {
+            let m = get_or_open_tab_mysql(&arc, tab_id).await?;
+            let mut g = m.lock().await;
+            read_all_rows(&mut g.conn, sql, max_bytes, cancel, on_progress, mysql_cell_to_string).await
+        }
+        DbEngine::Postgresql => {
+            let p = get_or_open_tab_pg(&arc, tab_id).await?;
+            let mut g = p.lock().await;
+            read_all_rows(&mut g.conn, sql, max_bytes, cancel, on_progress, pg_cell_to_string).await
+        }
+        DbEngine::Sqlite => {
+            let sess = arc.lock().await;
+            let DriverHandle::Sqlite(ref m) = sess.driver else {
+                return Err("SQLite接続が見つかりません。".to_string());
+            };
+            let g = m.lock().map_err(|e| format!("SQLiteロックエラー: {e}"))?;
+            let r = execute_single_sqlite(&g, sql, None);
+            if r.is_error {
+                return Err(r.status_message);
+            }
+            on_progress(r.rows.len());
+            Ok((r.columns, r.rows))
+        }
+    }
+}
+
+async fn read_all_rows<'c, DB, X>(
+    exec: X,
+    sql: &str,
+    max_bytes: usize,
+    cancel: &AtomicBool,
+    on_progress: &mut (dyn FnMut(usize) + Send),
+    cell: fn(&DB::Row, usize) -> Option<String>,
+) -> Result<(Vec<String>, Vec<Vec<Option<String>>>), String>
+where
+    DB: sqlx::Database,
+    X: sqlx::Executor<'c, Database = DB>,
+    for<'q> &'q str: sqlx::Execute<'q, DB>,
+{
+    use futures_util::TryStreamExt;
+    let mut stream = exec.fetch(sql);
+    let mut columns: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let mut bytes: usize = 0;
+    while let Some(r) = stream.try_next().await.map_err(|e| e.to_string())? {
+        let ncols = r.columns().len();
+        if rows.is_empty() {
+            columns = r.columns().iter().map(|c| c.name().to_string()).collect();
+        }
+        let mut vals = Vec::with_capacity(ncols);
+        for i in 0..ncols {
+            let v = cell(&r, i);
+            bytes += v.as_ref().map_or(0, |s| s.len()) + std::mem::size_of::<Option<String>>();
+            vals.push(v);
+        }
+        rows.push(vals);
+        if bytes > max_bytes {
+            return Err(format!(
+                "データ量が {} MB を超えたため比較できません。",
+                max_bytes / 1024 / 1024
+            ));
+        }
+        if rows.len() % 5000 == 0 {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(CANCELLED_MSG.to_string());
+            }
+            on_progress(rows.len());
+        }
+    }
+    on_progress(rows.len());
+    Ok((columns, rows))
+}
+
+/// read_whole_query_on_tab が中止されたときのエラー文言
+pub(crate) const CANCELLED_MSG: &str = "中止しました";
+
+/// 中止などで読みかけになったタブ接続を捨てる（次に使うときに開き直す）
+pub(crate) async fn drop_tab_connection(state: &AppState, profile_id: &str, tab_id: &str) {
+    if let Some(arc) = state.sessions.lock().await.get(profile_id).cloned() {
+        let mut sess = arc.lock().await;
+        sess.tab_mysql_conns.remove(tab_id);
+        sess.tab_pg_conns.remove(tab_id);
+    }
+}
+
 fn streamed_status_message(n: usize, cut: Option<RowCut>, ms: f64) -> String {
     match cut {
         Some(RowCut::Rows(cap)) => format!("{n} 件表示（上限 {cap} 件で打ち切り / {ms:.1} ms）"),
