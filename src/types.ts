@@ -99,6 +99,8 @@ export interface QueryResult {
   executionTimeMs: number;
   isError: boolean;
   truncated?: boolean;
+  /** 列ごとの DB 上の型名（"VARCHAR" "INT4" など。分からない列は空文字）。右寄せやコピー時の数値判定に使う */
+  columnTypes?: string[];
 }
 
 /** EXPLAIN の結果。MySQL / PostgreSQL では JSON 形式の実行計画も付く（ツリー表示用） */
@@ -231,6 +233,8 @@ export interface HistoryEntry {
 export interface XlsxSheetInput {
   sheetTitle: string;
   columns: string[];
+  /** 列の型名。文字列型の列は数字だけの値でも文字列で書く */
+  columnTypes?: string[];
   logicalHeaders: string[];
   rows: (string | null)[][];
 }

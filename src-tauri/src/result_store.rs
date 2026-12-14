@@ -19,6 +19,8 @@ const MAX_STORE_BYTES: usize = 1024 * 1024 * 1024;
 
 struct Stored {
     columns: Vec<String>,
+    /// 列の型名（分からない列は空文字）
+    column_types: Vec<String>,
     rows: SharedRows,
     bytes: usize,
 }
@@ -62,13 +64,17 @@ impl Store {
 }
 
 /// タブの実行結果を保管し直す（前回の結果は捨てる）。`results` の順に ID を返す
-pub fn replace_tab(profile_id: &str, tab_id: &str, results: Vec<(Vec<String>, SharedRows)>) -> Vec<String> {
+pub fn replace_tab(
+    profile_id: &str,
+    tab_id: &str,
+    results: Vec<(Vec<String>, Vec<String>, SharedRows)>,
+) -> Vec<String> {
     let key = tab_key(profile_id, tab_id);
     let prepared: Vec<(String, Arc<Stored>)> = results
         .into_iter()
-        .map(|(columns, rows)| {
+        .map(|(columns, column_types, rows)| {
             let bytes = estimate_bytes(&rows);
-            (uuid::Uuid::new_v4().to_string(), Arc::new(Stored { columns, rows, bytes }))
+            (uuid::Uuid::new_v4().to_string(), Arc::new(Stored { columns, column_types, rows, bytes }))
         })
         .collect();
     let mut st = store().lock().unwrap();
@@ -107,10 +113,10 @@ fn get(result_id: &str) -> Result<Arc<Stored>, String> {
     store().lock().unwrap().results.get(result_id).cloned().ok_or_else(|| NOT_FOUND.to_string())
 }
 
-/// 保管している結果の列と行（ファイル出力用）
-pub fn columns_and_rows(result_id: &str) -> Result<(Vec<String>, SharedRows), String> {
+/// 保管している結果の列・列の型名・行（ファイル出力用）
+pub fn columns_and_rows(result_id: &str) -> Result<(Vec<String>, Vec<String>, SharedRows), String> {
     let s = get(result_id)?;
-    Ok((s.columns.clone(), s.rows.clone()))
+    Ok((s.columns.clone(), s.column_types.clone(), s.rows.clone()))
 }
 
 // MARK: - コピー
@@ -181,6 +187,10 @@ pub fn build_copy(req: &CopyResultRequest) -> Result<(ClipboardPayload, CopyResu
     };
     let rows: Vec<Vec<Option<&str>>> = row_ids.iter().map(|&r| cols.iter().map(|&c| value(r, c)).collect()).collect();
     let col_names: Vec<String> = cols.iter().map(|&c| s.columns[c].clone()).collect();
+    let text_cols: Vec<bool> = cols
+        .iter()
+        .map(|&c| s.column_types.get(c).is_some_and(|t| crate::column_types::is_text_column(t)))
+        .collect();
     let resp = CopyResultResponse {
         rows: rows.len(),
         cols: col_names.len(),
@@ -188,6 +198,7 @@ pub fn build_copy(req: &CopyResultRequest) -> Result<(ClipboardPayload, CopyResu
     let payload = if req.format == "excel" {
         let (html, text) = excel_clipboard(
             &col_names,
+            &text_cols,
             &req.logical_headers,
             &rows,
             true,
@@ -199,6 +210,7 @@ pub fn build_copy(req: &CopyResultRequest) -> Result<(ClipboardPayload, CopyResu
         ClipboardPayload::Text(extract_text(
             &req.format,
             &col_names,
+            &text_cols,
             &rows,
             &req.engine,
             req.table_name.as_deref(),
@@ -280,8 +292,12 @@ fn flatten_tsv_cell(v: &str, out: &mut String) {
 }
 
 /// Excel 書式付きコピー: (HTML, TSV)。copyGridForExcel と同じ
+///
+/// `text_cols[c]` が true の列は、型が文字列などなので値が数字だけでも文字列として貼り付ける
+/// （足りない分は false = 値を見て判断）。
 pub fn excel_clipboard(
     columns: &[String],
+    text_cols: &[bool],
     logical_headers: &[String],
     rows: &[Vec<Option<&str>>],
     include_headers: bool,
@@ -299,6 +315,9 @@ pub fn excel_clipboard(
     // 列ごとに、値がすべて数値なら右寄せ、そうでなければ文字列として扱う
     let col_is_numeric: Vec<bool> = (0..col_count)
         .map(|c| {
+            if text_cols.get(c).copied().unwrap_or(false) {
+                return false;
+            }
             let mut saw = false;
             for r in rows {
                 if let Some(v) = cell(r, c) {
@@ -426,10 +445,11 @@ fn quote_qualified_table(table: &str, engine: &DbEngine) -> String {
         .join(".")
 }
 
-fn sql_literal(v: Option<&str>, engine: &DbEngine) -> String {
+/// `text` が true（列の型が文字列など）なら、数字だけの値でも '...' で囲む
+fn sql_literal(v: Option<&str>, engine: &DbEngine, text: bool) -> String {
     match v {
         None => "NULL".to_string(),
-        Some(s) if is_pure_numeric_literal(s) => js_trim(s).to_string(),
+        Some(s) if !text && is_pure_numeric_literal(s) => js_trim(s).to_string(),
         Some(s) => crate::data_diff::escape_sql_string_literal(s, engine),
     }
 }
@@ -466,11 +486,11 @@ fn to_delimited(cols: &[String], rows: &[Vec<Option<&str>>], sep: char) -> Strin
 }
 
 /// JSON にするとき、数値として書いても元の文字列と同じになる値だけを数値にする（巨大な ID などは文字列のまま）
-fn json_value(v: Option<&str>) -> String {
+fn json_value(v: Option<&str>, text: bool) -> String {
     match v {
         None => "null".to_string(),
         Some(s) => {
-            if is_pure_numeric_literal(s) {
+            if !text && is_pure_numeric_literal(s) {
                 let t = js_trim(s);
                 if let Ok(n) = t.parse::<f64>() {
                     if n.is_finite() && ryu_js::Buffer::new().format(n) == t {
@@ -498,23 +518,34 @@ fn key_indices(cols: &[String], key_columns: &[String]) -> Vec<usize> {
     idx
 }
 
-fn where_condition(cols: &[String], row: &[Option<&str>], keys: &[usize], engine: &DbEngine) -> String {
+fn where_condition(
+    cols: &[String],
+    text_cols: &[bool],
+    row: &[Option<&str>],
+    keys: &[usize],
+    engine: &DbEngine,
+) -> String {
     keys.iter()
         .map(|&ci| {
             let v = row.get(ci).copied().flatten();
             match v {
                 None => format!("{} IS NULL", quote_ident(&cols[ci], engine)),
-                Some(_) => format!("{} = {}", quote_ident(&cols[ci], engine), sql_literal(v, engine)),
+                Some(_) => format!("{} = {}", quote_ident(&cols[ci], engine), sql_literal(v, engine, is_text(text_cols, ci))),
             }
         })
         .collect::<Vec<_>>()
         .join(" AND ")
 }
 
-/// resultExtractors.ts の extractText と同じ
+fn is_text(text_cols: &[bool], c: usize) -> bool {
+    text_cols.get(c).copied().unwrap_or(false)
+}
+
+/// resultExtractors.ts の extractText と同じ。`text_cols` は excel_clipboard と同じ意味
 pub fn extract_text(
     id: &str,
     cols: &[String],
+    text_cols: &[bool],
     rows: &[Vec<Option<&str>>],
     engine: &DbEngine,
     table_name: Option<&str>,
@@ -522,7 +553,13 @@ pub fn extract_text(
 ) -> Result<String, String> {
     let table = quote_qualified_table(table_name.filter(|t| !t.is_empty()).unwrap_or("table_name"), engine);
     let col_list = cols.iter().map(|c| quote_ident(c, engine)).collect::<Vec<_>>().join(", ");
-    let lits = |r: &Vec<Option<&str>>| r.iter().map(|v| sql_literal(*v, engine)).collect::<Vec<_>>().join(", ");
+    let lits = |r: &Vec<Option<&str>>| {
+        r.iter()
+            .enumerate()
+            .map(|(c, v)| sql_literal(*v, engine, is_text(text_cols, c)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     Ok(match id {
         "excel" | "tsv" => to_delimited(cols, rows, '\t'),
         "csv" => to_delimited(cols, rows, ','),
@@ -588,7 +625,7 @@ pub fn extract_text(
                     out.push_str(if k == 0 { "\n    " } else { ",\n    " });
                     out.push_str(key);
                     out.push_str(": ");
-                    out.push_str(&json_value(r.get(last_of[k]).copied().flatten()));
+                    out.push_str(&json_value(r.get(last_of[k]).copied().flatten(), is_text(text_cols, last_of[k])));
                 }
                 out.push_str("\n  }");
             }
@@ -633,10 +670,10 @@ pub fn extract_text(
                 .map(|r| {
                     let sets = set_cols
                         .iter()
-                        .map(|&ci| format!("{} = {}", quote_ident(&cols[ci], engine), sql_literal(r.get(ci).copied().flatten(), engine)))
+                        .map(|&ci| format!("{} = {}", quote_ident(&cols[ci], engine), sql_literal(r.get(ci).copied().flatten(), engine, is_text(text_cols, ci))))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("UPDATE {table} SET {sets} WHERE {};", where_condition(cols, r, &keys, engine))
+                    format!("UPDATE {table} SET {sets} WHERE {};", where_condition(cols, text_cols, r, &keys, engine))
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -645,10 +682,10 @@ pub fn extract_text(
             let keys = key_indices(cols, key_columns);
             match rows.len() {
                 0 => String::new(),
-                1 => where_condition(cols, &rows[0], &keys, engine),
+                1 => where_condition(cols, text_cols, &rows[0], &keys, engine),
                 _ => rows
                     .iter()
-                    .map(|r| format!("({})", where_condition(cols, r, &keys, engine)))
+                    .map(|r| format!("({})", where_condition(cols, text_cols, r, &keys, engine)))
                     .collect::<Vec<_>>()
                     .join("\n OR "),
             }
@@ -657,9 +694,10 @@ pub fn extract_text(
             let mut seen: HashSet<&str> = HashSet::new();
             let mut lits: Vec<String> = Vec::new();
             for r in rows {
-                for v in r.iter().flatten() {
+                for (c, v) in r.iter().enumerate() {
+                    let Some(v) = *v else { continue };
                     if seen.insert(v) {
-                        lits.push(sql_literal(Some(v), engine));
+                        lits.push(sql_literal(Some(v), engine, is_text(text_cols, c)));
                     }
                 }
             }
@@ -686,20 +724,20 @@ mod tests {
 
     #[test]
     fn json_numbers_match_js() {
-        assert_eq!(json_value(Some("12")), "12");
-        assert_eq!(json_value(Some("1.50")), "\"1.50\"");
-        assert_eq!(json_value(Some("12345678901234567890")), "\"12345678901234567890\"");
-        assert_eq!(json_value(Some("0.0000001")), "\"0.0000001\"");
-        assert_eq!(json_value(Some("-0")), "\"-0\"");
-        assert_eq!(json_value(None), "null");
+        assert_eq!(json_value(Some("12"), false), "12");
+        assert_eq!(json_value(Some("1.50"), false), "\"1.50\"");
+        assert_eq!(json_value(Some("12345678901234567890"), false), "\"12345678901234567890\"");
+        assert_eq!(json_value(Some("0.0000001"), false), "\"0.0000001\"");
+        assert_eq!(json_value(Some("-0"), false), "\"-0\"");
+        assert_eq!(json_value(None, false), "null");
     }
 
     #[test]
     fn store_replaces_and_releases() {
         let rows: SharedRows = vec![vec![Some("a".to_string())]].into();
-        let ids = replace_tab("p", "t", vec![(vec!["c".into()], rows.clone())]);
+        let ids = replace_tab("p", "t", vec![(vec!["c".into()], vec![], rows.clone())]);
         assert!(get(&ids[0]).is_ok());
-        let ids2 = replace_tab("p", "t", vec![(vec!["c".into()], rows)]);
+        let ids2 = replace_tab("p", "t", vec![(vec!["c".into()], vec![], rows)]);
         assert!(get(&ids[0]).is_err());
         release_profile("p");
         assert!(get(&ids2[0]).is_err());
@@ -713,7 +751,7 @@ mod tests {
             vec![Some("3".into()), None],
         ]
         .into();
-        let ids = replace_tab("pc", "t", vec![(vec!["id".into(), "name".into()], rows)]);
+        let ids = replace_tab("pc", "t", vec![(vec!["id".into(), "name".into()], vec![], rows)]);
         let req = CopyResultRequest {
             result_id: ids[0].clone(),
             row_indices: Some(vec![3, 2, 0]),
@@ -743,6 +781,52 @@ mod tests {
         assert!(matches!(build_copy(&ex).unwrap().0, ClipboardPayload::Html { .. }));
         release_tab("pc", "t");
         assert_eq!(build_copy(&ex).err().unwrap(), NOT_FOUND);
+    }
+
+    /// 文字列型の列（顧客番号 VARCHAR など）は、数字だけの値でも文字列として扱う
+    #[test]
+    fn text_typed_columns_stay_text() {
+        let rows: SharedRows = vec![
+            vec![Some("100041".into()), Some("5".into())],
+            vec![Some("204485".into()), Some("7".into())],
+        ]
+        .into();
+        let ids = replace_tab(
+            "pt",
+            "t",
+            vec![(vec!["customer_no".into(), "qty".into()], vec!["VARCHAR".into(), "INT".into()], rows)],
+        );
+        let req = |format: &str| CopyResultRequest {
+            result_id: ids[0].clone(),
+            row_indices: None,
+            col_indices: None,
+            edits: vec![],
+            inserted_rows: vec![],
+            format: format.into(),
+            engine: DbEngine::Postgresql,
+            table_name: Some("t".into()),
+            key_columns: vec![],
+            logical_headers: vec![],
+            include_logical_row: false,
+        };
+        let text = |f: &str| match build_copy(&req(f)).unwrap().0 {
+            ClipboardPayload::Text(t) => t,
+            ClipboardPayload::Html { html, .. } => html,
+        };
+        assert_eq!(text("in-list"), "('100041', 5, '204485', 7)");
+        assert!(text("sql-insert").starts_with(r#"INSERT INTO "t" ("customer_no", "qty") VALUES ('100041', 5);"#));
+        assert!(text("json").contains(r#""customer_no": "100041""#));
+        assert!(text("json").contains(r#""qty": 5"#));
+        let html = text("excel");
+        // 顧客番号の 2 行は文字列 (kt)、数量の 2 行だけ数値 (kd)
+        assert_eq!(html.matches("<td class=\"kd\"").count(), 2, "{html}");
+        assert_eq!(html.matches("<td class=\"kt\"").count(), 2, "{html}");
+        // 型が分からない列（空文字）は従来どおり値を見て判断
+        let ids2 = replace_tab("pt", "t", vec![(vec!["n".into()], vec!["".into()], vec![vec![Some("12".into())]].into())]);
+        let r2 = CopyResultRequest { result_id: ids2[0].clone(), ..req("in-list") };
+        let ClipboardPayload::Text(t) = build_copy(&r2).unwrap().0 else { panic!() };
+        assert_eq!(t, "(12)");
+        release_tab("pt", "t");
     }
 
     /// 画面 (ResultPane の copyViaRust) が送る形をそのまま受け取れること
@@ -778,7 +862,7 @@ mod tests {
                 })
                 .collect();
             let cols: Vec<String> = (0..20).map(|i| format!("col_{i}")).collect();
-            let ids = replace_tab("bench", "t", vec![(cols.clone(), rows.into())]);
+            let ids = replace_tab("bench", "t", vec![(cols.clone(), vec![], rows.into())]);
             for fmt in ["excel", "sql-insert", "json", "tsv"] {
                 let req = CopyResultRequest {
                     result_id: ids[0].clone(),
@@ -797,12 +881,12 @@ mod tests {
                 let _ = build_copy(&req).unwrap();
                 eprintln!("{n} rows {fmt}: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
             }
-            let (c, r) = columns_and_rows(&ids[0]).unwrap();
+            let (c, _, r) = columns_and_rows(&ids[0]).unwrap();
             let path = std::env::temp_dir().join("kiri_bench.xlsx");
             let t = std::time::Instant::now();
             crate::export::export_xlsx(
                 path.to_str().unwrap(),
-                &[crate::models::XlsxSheetInput { sheet_title: "s".into(), columns: c.clone(), logical_headers: c, rows: r.clone() }],
+                &[crate::models::XlsxSheetInput { sheet_title: "s".into(), columns: c.clone(), column_types: vec![], logical_headers: c, rows: r.clone() }],
                 false,
             )
             .unwrap();
@@ -828,13 +912,13 @@ mod tests {
             let engine: DbEngine = serde_json::from_value(c["engine"].clone()).unwrap();
             if c["kind"] == "excel" {
                 let logical: Vec<String> = serde_json::from_value(c["logical"].clone()).unwrap();
-                let (html, text) = excel_clipboard(&cols, &logical, &rows, true, c["includeLogical"].as_bool().unwrap(), false);
+                let (html, text) = excel_clipboard(&cols, &[], &logical, &rows, true, c["includeLogical"].as_bool().unwrap(), false);
                 assert_eq!(text, c["text"].as_str().unwrap(), "case {i} text");
                 assert_eq!(html, c["html"].as_str().unwrap(), "case {i} html");
             } else {
                 let table: Option<String> = serde_json::from_value(c["tableName"].clone()).unwrap();
                 let keys: Vec<String> = serde_json::from_value(c["keyColumns"].clone()).unwrap();
-                let out = extract_text(c["kind"].as_str().unwrap(), &cols, &rows, &engine, table.as_deref(), &keys).unwrap();
+                let out = extract_text(c["kind"].as_str().unwrap(), &cols, &[], &rows, &engine, table.as_deref(), &keys).unwrap();
                 assert_eq!(out, c["out"].as_str().unwrap(), "case {i} {}", c["kind"]);
             }
             n += 1;

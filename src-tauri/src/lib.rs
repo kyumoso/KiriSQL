@@ -1,3 +1,4 @@
+mod column_types;
 mod data_diff;
 mod db;
 mod export;
@@ -442,10 +443,11 @@ async fn export_xlsx_stored(
         let inputs = sheets
             .into_iter()
             .map(|s| {
-                let (columns, rows) = result_store::columns_and_rows(&s.result_id)?;
+                let (columns, column_types, rows) = result_store::columns_and_rows(&s.result_id)?;
                 Ok(XlsxSheetInput {
                     sheet_title: s.sheet_title,
                     columns,
+                    column_types,
                     logical_headers: s.logical_headers,
                     rows,
                 })
@@ -461,7 +463,7 @@ async fn export_xlsx_stored(
 #[tauri::command]
 async fn export_delimited_stored(path: String, result_id: String, is_tsv: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (columns, rows) = result_store::columns_and_rows(&result_id)?;
+        let (columns, _, rows) = result_store::columns_and_rows(&result_id)?;
         export::export_delimited(&path, &columns, &rows, is_tsv)
     })
     .await

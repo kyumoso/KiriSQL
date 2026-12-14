@@ -218,6 +218,10 @@ pub struct QueryResult {
     pub is_error: bool,
     #[serde(default)]
     pub truncated: bool,
+    /// 列ごとの DB 上の型名（"VARCHAR" "INT4" など。分からない列は空文字）。
+    /// 結果表の右寄せや、コピー時に値を数値として扱うかの判定に使う
+    #[serde(default)]
+    pub column_types: Vec<String>,
 }
 
 /// EXPLAIN の結果。従来の表形式に加えて、MySQL / PostgreSQL では JSON 形式の実行計画も返す
@@ -378,6 +382,9 @@ pub struct HistoryEntry {
 pub struct XlsxSheetInput {
     pub sheet_title: String,
     pub columns: Vec<String>,
+    /// 列の型名（分からなければ空）。文字列型の列は数字だけの値でも文字列で書く
+    #[serde(default)]
+    pub column_types: Vec<String>,
     pub logical_headers: Vec<String>,
     pub rows: SharedRows,
 }

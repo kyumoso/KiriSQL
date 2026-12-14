@@ -131,7 +131,11 @@ pub fn export_xlsx(
 
         // Per-column unified numeric vs text format check
         let mut col_is_numeric = vec![false; col_count];
+        let text_cols = crate::column_types::text_flags(&sheet.column_types, col_count);
         for c in 0..col_count {
+            if text_cols[c] {
+                continue;
+            }
             let mut saw_val = false;
             let mut all_num = true;
             for r in sheet.rows.iter() {
