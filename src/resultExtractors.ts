@@ -60,6 +60,8 @@ export interface ExtractInput {
   tableName: string | null;
   /** UPDATE / Where 句で行を特定する列 (主キー)。空なら全列を使う */
   keyColumns: string[];
+  /** 列ごとに、型が文字列などで数字だけの値でも文字列として扱うか（columnTypes.ts の textColumnFlags） */
+  textColumns?: boolean[];
 }
 
 const PLACEHOLDER_TABLE = "table_name";
@@ -76,14 +78,15 @@ function toDelimited(cols: string[], rows: (string | null)[][], sep: string): st
   return [cols, ...rows].map((r) => r.map((v) => delimitedField(v, sep)).join(sep)).join("\n");
 }
 
-function sqlLiteral(v: string | null, engine: DbEngine): string {
+/** text: 列の型が文字列などなら、数字だけの値でも '...' で囲む */
+function sqlLiteral(v: string | null, engine: DbEngine, text = false): string {
   if (v === null) return "NULL";
-  return isPureNumericLiteral(v) ? v.trim() : escapeSqlStringLiteral(v, engine);
+  return !text && isPureNumericLiteral(v) ? v.trim() : escapeSqlStringLiteral(v, engine);
 }
 
-function jsonValue(v: string | null): string | number | null {
+function jsonValue(v: string | null, text = false): string | number | null {
   if (v === null) return null;
-  if (isPureNumericLiteral(v)) {
+  if (!text && isPureNumericLiteral(v)) {
     const n = Number(v);
     // 桁落ちする値 (巨大な ID など) は文字列のまま残す
     if (Number.isFinite(n) && String(n) === v.trim()) return n;
@@ -110,6 +113,7 @@ function keyIndices(cols: string[], keyColumns: string[]): number[] {
 
 function whereCondition(
   cols: string[],
+  textCols: boolean[],
   row: (string | null)[],
   keys: number[],
   engine: DbEngine
@@ -118,7 +122,7 @@ function whereCondition(
     .map((ci) =>
       row[ci] === null
         ? `${quoteIdent(cols[ci], engine)} IS NULL`
-        : `${quoteIdent(cols[ci], engine)} = ${sqlLiteral(row[ci], engine)}`
+        : `${quoteIdent(cols[ci], engine)} = ${sqlLiteral(row[ci], engine, !!textCols[ci])}`
     )
     .join(" AND ");
 }
@@ -126,6 +130,7 @@ function whereCondition(
 /** 指定形式のテキストを作る。"excel" はここでは TSV (ヘッダ付き) を返す */
 export function extractText(id: ExtractorId, input: ExtractInput): string {
   const { columns: cols, rows, engine } = input;
+  const textCols = input.textColumns ?? [];
   const table = quoteQualifiedTable(input.tableName || PLACEHOLDER_TABLE, engine);
   const colList = cols.map((c) => quoteIdent(c, engine)).join(", ");
 
@@ -152,7 +157,7 @@ export function extractText(id: ExtractorId, input: ExtractInput): string {
       const objs = rows.map((r) => {
         const o: Record<string, string | number | null> = {};
         cols.forEach((c, i) => {
-          o[c] = jsonValue(r[i] ?? null);
+          o[c] = jsonValue(r[i] ?? null, !!textCols[i]);
         });
         return o;
       });
@@ -173,7 +178,7 @@ export function extractText(id: ExtractorId, input: ExtractInput): string {
         .map(
           (r) =>
             `INSERT INTO ${table} (${colList}) VALUES (${r
-              .map((v) => sqlLiteral(v, engine))
+              .map((v, ci) => sqlLiteral(v, engine, !!textCols[ci]))
               .join(", ")});`
         )
         .join("\n");
@@ -181,7 +186,7 @@ export function extractText(id: ExtractorId, input: ExtractInput): string {
       if (rows.length === 0) return "";
       return (
         `INSERT INTO ${table} (${colList}) VALUES\n` +
-        rows.map((r) => `  (${r.map((v) => sqlLiteral(v, engine)).join(", ")})`).join(",\n") +
+        rows.map((r) => `  (${r.map((v, ci) => sqlLiteral(v, engine, !!textCols[ci])).join(", ")})`).join(",\n") +
         ";"
       );
     case "sql-update": {
@@ -193,26 +198,26 @@ export function extractText(id: ExtractorId, input: ExtractInput): string {
         .map(
           (r) =>
             `UPDATE ${table} SET ${setCols
-              .map((ci) => `${quoteIdent(cols[ci], engine)} = ${sqlLiteral(r[ci], engine)}`)
-              .join(", ")} WHERE ${whereCondition(cols, r, keys, engine)};`
+              .map((ci) => `${quoteIdent(cols[ci], engine)} = ${sqlLiteral(r[ci], engine, !!textCols[ci])}`)
+              .join(", ")} WHERE ${whereCondition(cols, textCols, r, keys, engine)};`
         )
         .join("\n");
     }
     case "where": {
       const keys = keyIndices(cols, input.keyColumns);
       if (rows.length === 0) return "";
-      if (rows.length === 1) return whereCondition(cols, rows[0], keys, engine);
-      return rows.map((r) => `(${whereCondition(cols, r, keys, engine)})`).join("\n OR ");
+      if (rows.length === 1) return whereCondition(cols, textCols, rows[0], keys, engine);
+      return rows.map((r) => `(${whereCondition(cols, textCols, r, keys, engine)})`).join("\n OR ");
     }
     case "in-list": {
       const seen = new Set<string>();
       const lits: string[] = [];
       for (const r of rows) {
-        for (const v of r) {
-          if (v === null || seen.has(v)) continue;
+        r.forEach((v, ci) => {
+          if (v === null || seen.has(v)) return;
           seen.add(v);
-          lits.push(sqlLiteral(v, engine));
-        }
+          lits.push(sqlLiteral(v, engine, !!textCols[ci]));
+        });
       }
       return lits.length > 0 ? `(${lits.join(", ")})` : "(NULL)";
     }

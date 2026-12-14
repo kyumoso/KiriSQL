@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RESULT_NOT_STORED } from "../api";
 import { sortRowIndices } from "../resultSort";
+import { columnKind, isTextColumn } from "../columnTypes";
 import {
   ArrowDown,
   ArrowUp,
@@ -55,6 +56,13 @@ import type {
   TableMeta,
   XlsxSheetInput,
 } from "../types";
+
+/** 値が数値に見えるか（"030028" のような先頭 0 の値は数値とみなさない） */
+function looksNumeric(v: string | null): boolean {
+  if (!v || v.trim() === "") return false;
+  if (v.length > 1 && v.startsWith("0") && !v.startsWith("0.")) return false;
+  return !Number.isNaN(Number(v));
+}
 
 type SelectionMode = "single" | "range" | "rows" | "columns" | "all";
 
@@ -285,6 +293,31 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const currentSheet = activeTab < sheets.length ? sheets[activeTab] : null;
   const rawRowCount = currentSheet?.result.rows.length ?? 0;
   const colCount = currentSheet?.result.columns.length ?? 0;
+
+  const columnTypes = currentSheet?.result.columnTypes;
+  /** 列の型が文字列などで、数字だけの値でも文字列として扱う列か */
+  const isTextCol = (ci: number) => isTextColumn(columnTypes?.[ci]);
+  /**
+   * 列ごとの右寄せ。列の型が分かればそれで決め（数値型だけ右寄せ）、
+   * 型が取れない列（SQLite の式など）は、列の値がすべて数値に見えるときだけ右寄せにする。
+   * どちらも列単位なので、同じ列の中で右寄せ・左寄せが混ざらない。
+   */
+  const colNumAlign = useMemo(() => {
+    if (!currentSheet) return [] as boolean[];
+    const { columns, rows } = currentSheet.result;
+    return columns.map((_, ci) => {
+      const kind = columnKind(currentSheet.result.columnTypes?.[ci]);
+      if (kind !== "unknown") return kind === "numeric";
+      let saw = false;
+      for (const r of rows) {
+        const v = r[ci];
+        if (v === null || v === undefined || v.trim() === "") continue;
+        if (!looksNumeric(v)) return false;
+        saw = true;
+      }
+      return saw;
+    });
+  }, [currentSheet]);
 
   const getCellValue = (backingRow: number, col: number): string | null => {
     if (!currentSheet) return null;
@@ -662,6 +695,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     );
     await copyGridForExcel({
       columns: cols,
+      textColumns: colIndices.map((ci) => isTextCol(ci)),
       logicalHeaders: logical,
       rows,
       includeHeaders: true,
@@ -671,7 +705,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   };
 
   const getSelectedMatrix = () => {
-    if (!currentSheet) return { cols: [] as string[], rows: [] as (string | null)[][] };
+    if (!currentSheet) return { cols: [] as string[], textCols: [] as boolean[], rows: [] as (string | null)[][] };
     const allCols = currentSheet.result.columns;
     const useRange =
       normSel &&
@@ -689,6 +723,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       : visibleBackingRows;
     return {
       cols: colIndices.map((ci) => allCols[ci]),
+      textCols: colIndices.map((ci) => isTextCol(ci)),
       rows: visRows.map((bRow) => colIndices.map((ci) => getCellValue(bRow, ci))),
     };
   };
@@ -702,16 +737,17 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   };
 
   const handleCopyInClause = async () => {
-    const { rows } = getSelectedMatrix();
+    const { rows, textCols } = getSelectedMatrix();
     const seen = new Set<string>();
     const lits: string[] = [];
     for (const r of rows) {
-      for (const v of r) {
-        if (v === null || seen.has(v)) continue;
+      r.forEach((v, i) => {
+        if (v === null || seen.has(v)) return;
         seen.add(v);
-        const isNum = isNumericVal(v);
+        // 文字列型の列は数字だけの値でも '...' で囲む（PostgreSQL では varchar = 100041 がエラーになる）
+        const isNum = !textCols[i] && looksNumeric(v);
         lits.push(isNum ? v : escapeSqlStringLiteral(v, engine));
-      }
+      });
     }
     const txt = lits.length > 0 ? `(${lits.join(", ")})` : "(NULL)";
     await navigator.clipboard.writeText(txt).catch(() => {});
@@ -742,10 +778,11 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
   /** ⌘C / コピーボタンと同じ範囲 (範囲選択があればその範囲、なければ結果全体) */
   const getCopyScopeMatrix = () => {
-    if (!currentSheet) return { cols: [] as string[], rows: [] as (string | null)[][] };
+    if (!currentSheet) return { cols: [] as string[], textCols: [] as boolean[], rows: [] as (string | null)[][] };
     const { allCols, colIndices, visRows } = getCopyScopeIndices();
     return {
       cols: colIndices.map((ci) => allCols[ci]),
+      textCols: colIndices.map((ci) => isTextCol(ci)),
       rows: visRows.map((bRow) => colIndices.map((ci) => getCellValue(bRow, ci))),
     };
   };
@@ -774,10 +811,11 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     }
     const { tableName, keyColumns } = resolveCopyTarget();
     if (await copyViaRust(format, { tableName, keyColumns })) return;
-    const { cols, rows } = getCopyScopeMatrix();
+    const { cols, textCols, rows } = getCopyScopeMatrix();
     if (cols.length === 0) return;
     const text = extractText(format, {
       columns: cols,
+      textColumns: textCols,
       rows,
       engine,
       tableName,
@@ -828,6 +866,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     ).map((s) => ({
       sheetTitle: s.title,
       columns: s.result.columns,
+      columnTypes: s.result.columnTypes,
       logicalHeaders: s.result.columns.map(
         (c) => columnLogicalMap[c.toLowerCase()] ?? ""
       ),
@@ -1005,12 +1044,6 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     } catch (e) {
       onToast(`コミットエラー: ${String(e)}`);
     }
-  };
-
-  const isNumericVal = (v: string | null) => {
-    if (!v || v.trim() === "") return false;
-    if (v.length > 1 && v.startsWith("0") && !v.startsWith("0.")) return false;
-    return !Number.isNaN(Number(v));
   };
 
   return (
@@ -1623,7 +1656,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                         const colLow = colName.toLowerCase();
                         const isPkCol = pkSet.has(colLow);
                         const isNnCol = !isPkCol && nnSet.has(colLow);
-                        const numAlign = isNumericVal(val);
+                        const numAlign = val !== null && !!colNumAlign[ci];
                         return (
                           <td
                             key={ci}

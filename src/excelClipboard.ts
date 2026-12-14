@@ -32,6 +32,8 @@ export async function copyGridForExcel(params: {
   rows: (string | null)[][];
   includeHeaders: boolean;
   includeLogicalRow: boolean;
+  /** 列ごとに、型が文字列などで数字だけの値でも文字列として貼るか */
+  textColumns?: boolean[];
 }): Promise<void> {
   const { columns, logicalHeaders, rows, includeHeaders, includeLogicalRow } = params;
   const colCount = columns.length;
@@ -43,6 +45,7 @@ export async function copyGridForExcel(params: {
   // Per-column unified formatting check
   const colIsNumeric = new Array<boolean>(colCount).fill(false);
   for (let c = 0; c < colCount; c++) {
+    if (params.textColumns?.[c]) continue;
     let sawVal = false;
     let allNum = true;
     for (const r of rows) {

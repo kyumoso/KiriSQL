@@ -378,6 +378,8 @@ enum RowCut {
 struct StreamedRows {
     /// 1 行も返らなかったときは None（呼び出し側で describe して列名を取る）
     columns: Option<Vec<String>>,
+    /// 列の型名（columns と同じ並び）
+    column_types: Vec<String>,
     rows: Vec<Vec<Option<String>>>,
     cut: Option<RowCut>,
 }
@@ -399,6 +401,7 @@ where
     use futures_util::TryStreamExt;
     let mut stream = exec.fetch(sql);
     let mut columns: Option<Vec<String>> = None;
+    let mut column_types: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
     let mut bytes: usize = 0;
     let mut cut = None;
@@ -412,6 +415,7 @@ where
         let ncols = r.columns().len();
         if columns.is_none() {
             columns = Some(r.columns().iter().map(|c| c.name().to_string()).collect());
+            column_types = r.columns().iter().map(|c| c.type_info().name().to_string()).collect();
         }
         let mut vals = Vec::with_capacity(ncols);
         for i in 0..ncols {
@@ -425,7 +429,7 @@ where
             break;
         }
     }
-    Ok(StreamedRows { columns, rows, cut })
+    Ok(StreamedRows { columns, column_types, rows, cut })
 }
 
 /// データ差分などで、表全体をタブ接続から読み込む（画面には送らず Rust 側で使う）。
@@ -553,13 +557,16 @@ async fn execute_raw_mysql(
     let start = Instant::now();
     if mysql_stmt_returns_rows(sql) {
         match stream_rows(&mut *conn, sql, max_rows, MAX_RESULT_BYTES, mysql_cell_to_string).await {
-            Ok(StreamedRows { columns, rows: out_rows, cut }) => {
+            Ok(StreamedRows { columns, column_types, rows: out_rows, cut }) => {
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
-                let cols: Vec<String> = match columns {
-                    Some(c) => c,
+                let (cols, column_types): (Vec<String>, Vec<String>) = match columns {
+                    Some(c) => (c, column_types),
                     None => match sqlx::Executor::describe(&mut *conn, sql).await {
-                        Ok(desc) => desc.columns().iter().map(|c| c.name().to_string()).collect(),
-                        Err(_) => Vec::new(),
+                        Ok(desc) => (
+                            desc.columns().iter().map(|c| c.name().to_string()).collect(),
+                            desc.columns().iter().map(|c| c.type_info().name().to_string()).collect(),
+                        ),
+                        Err(_) => (Vec::new(), Vec::new()),
                     },
                 };
                 QueryResult {
@@ -570,6 +577,7 @@ async fn execute_raw_mysql(
                     execution_time_ms: ms,
                     is_error: false,
                     truncated: cut.is_some(),
+                    column_types,
                 }
             }
             Err(e) => QueryResult {
@@ -580,6 +588,7 @@ async fn execute_raw_mysql(
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     } else {
@@ -600,6 +609,7 @@ async fn execute_raw_mysql(
                     execution_time_ms: ms,
                     is_error: false,
                     truncated: false,
+                    column_types: Vec::new(),
                 }
             }
             Err(e) => QueryResult {
@@ -610,6 +620,7 @@ async fn execute_raw_mysql(
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     }
@@ -626,6 +637,7 @@ async fn execute_single_mysql(pool: &MySqlPool, sql: &str) -> QueryResult {
             execution_time_ms: 0.0,
             is_error: true,
             truncated: false,
+            column_types: Vec::new(),
         },
     }
 }
@@ -638,13 +650,16 @@ async fn execute_raw_pg(
     let start = Instant::now();
     if pg_stmt_returns_rows(sql) {
         match stream_rows(&mut *conn, sql, max_rows, MAX_RESULT_BYTES, pg_cell_to_string).await {
-            Ok(StreamedRows { columns, rows: out_rows, cut }) => {
+            Ok(StreamedRows { columns, column_types, rows: out_rows, cut }) => {
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
-                let cols: Vec<String> = match columns {
-                    Some(c) => c,
+                let (cols, column_types): (Vec<String>, Vec<String>) = match columns {
+                    Some(c) => (c, column_types),
                     None => match sqlx::Executor::describe(&mut *conn, sql).await {
-                        Ok(desc) => desc.columns().iter().map(|c| c.name().to_string()).collect(),
-                        Err(_) => Vec::new(),
+                        Ok(desc) => (
+                            desc.columns().iter().map(|c| c.name().to_string()).collect(),
+                            desc.columns().iter().map(|c| c.type_info().name().to_string()).collect(),
+                        ),
+                        Err(_) => (Vec::new(), Vec::new()),
                     },
                 };
                 QueryResult {
@@ -655,6 +670,7 @@ async fn execute_raw_pg(
                     execution_time_ms: ms,
                     is_error: false,
                     truncated: cut.is_some(),
+                    column_types,
                 }
             }
             Err(e) => QueryResult {
@@ -665,6 +681,7 @@ async fn execute_raw_pg(
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     } else {
@@ -685,6 +702,7 @@ async fn execute_raw_pg(
                     execution_time_ms: ms,
                     is_error: false,
                     truncated: false,
+                    column_types: Vec::new(),
                 }
             }
             Err(e) => QueryResult {
@@ -695,6 +713,7 @@ async fn execute_raw_pg(
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     }
@@ -711,6 +730,7 @@ async fn execute_single_pg(pool: &PgPool, sql: &str) -> QueryResult {
             execution_time_ms: 0.0,
             is_error: true,
             truncated: false,
+            column_types: Vec::new(),
         },
     }
 }
@@ -737,10 +757,14 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                     execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                     is_error: true,
                     truncated: false,
+                    column_types: Vec::new(),
                 };
             }
         };
         let cols: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
+        // 宣言型（CREATE TABLE の型名）。式の列などは空文字（画面側で値を見て判断する）
+        let column_types: Vec<String> =
+            stmt.columns().iter().map(|c| c.decl_type().unwrap_or("").to_string()).collect();
         let col_count = cols.len();
         let rows_iter = stmt.query_map([], |row| {
             let mut vals = Vec::with_capacity(col_count);
@@ -782,6 +806,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                                 is_error: true,
                                 truncated: false,
+                                column_types: Vec::new(),
                             };
                         }
                     }
@@ -805,6 +830,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                     execution_time_ms: ms,
                     is_error: false,
                     truncated,
+                    column_types,
                 }
             }
             Err(e) => QueryResult {
@@ -815,6 +841,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     } else {
@@ -833,6 +860,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                     execution_time_ms: ms,
                     is_error: false,
                     truncated: false,
+                    column_types: Vec::new(),
                 }
             }
             Err(e) => QueryResult {
@@ -843,6 +871,7 @@ fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) 
                 execution_time_ms: start.elapsed().as_secs_f64() * 1000.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         }
     }
@@ -2198,6 +2227,7 @@ fn blocked_result(msg: &str) -> QueryResult {
         execution_time_ms: 0.0,
         is_error: true,
         truncated: false,
+        column_types: Vec::new(),
     }
 }
 
@@ -2623,6 +2653,7 @@ pub async fn execute_sql_batch(
                 execution_time_ms: 0.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             })
         } else if let Some(ref m_arc) = pinned_mysql {
             let mut guard = m_arc.lock().await;
@@ -2673,6 +2704,7 @@ pub async fn execute_sql_batch(
                         execution_time_ms: 0.0,
                         is_error: true,
                         truncated: false,
+                        column_types: Vec::new(),
                     },
                 },
                 _ => run_driver_sql(&sess.driver, &span.statement).await,
@@ -2722,6 +2754,7 @@ pub async fn execute_sql_batch(
                     execution_time_ms: 0.0,
                     is_error: true,
                     truncated: false,
+                    column_types: Vec::new(),
                 },
             });
             break;
@@ -2901,7 +2934,13 @@ pub async fn execute_sql_batch(
     let ids = crate::result_store::replace_tab(
         profile_id,
         tab_id,
-        stored.iter().map(|&i| (items[i].result.columns.clone(), items[i].result.rows.clone())).collect(),
+        stored
+            .iter()
+            .map(|&i| {
+                let r = &items[i].result;
+                (r.columns.clone(), r.column_types.clone(), r.rows.clone())
+            })
+            .collect(),
     );
     for (i, id) in stored.into_iter().zip(ids) {
         items[i].result_id = Some(id);
@@ -3084,6 +3123,7 @@ pub async fn execute_sql_files_batch(
                         execution_time_ms: 0.0,
                         is_error: true,
                         truncated: false,
+                        column_types: Vec::new(),
                     },
                 }
             } else if let Some(ref m_arc) = pinned_mysql {
@@ -3294,6 +3334,7 @@ async fn run_driver_sql(driver: &DriverHandle, sql: &str) -> QueryResult {
                 execution_time_ms: 0.0,
                 is_error: true,
                 truncated: false,
+                column_types: Vec::new(),
             },
         },
     }
@@ -3709,6 +3750,57 @@ mod read_only_session_tests {
         let opts = PgConnectOptions::from_str(&url).expect("invalid KIRISQL_TEST_PG_URL");
         let conn = open_fresh_tab_pg_conn(&opts, "", is_ro).await.expect("connect");
         Some(PinnedPgConn { conn, in_transaction: false })
+    }
+
+    /// 結果に列の型名が付くこと（画面の右寄せ・コピーで文字列型の列を数値扱いしないため）
+    #[tokio::test]
+    async fn result_carries_column_types() {
+        use crate::column_types::{column_kind, ColumnKind};
+        if let Some(mut c) = mysql_conn(false).await {
+            for sql in [
+                "DROP TABLE IF EXISTS kiri_type_test",
+                "CREATE TABLE kiri_type_test (customer_no VARCHAR(10), code CHAR(6), qty INT UNSIGNED, price DECIMAL(10,2), ratio DOUBLE, born DATE, flag TINYINT(1))",
+                "INSERT INTO kiri_type_test VALUES ('030028', '100041', 3, 1.50, 0.5, '2020-01-01', 1)",
+            ] {
+                let r = run_pinned_mysql_statement(&mut c, sql, None, false).await;
+                assert!(!r.is_error, "{sql}: {}", r.status_message);
+            }
+            for sql in ["SELECT * FROM kiri_type_test", "SELECT * FROM kiri_type_test WHERE 1 = 0"] {
+                let r = execute_raw_mysql(&mut c.conn, sql, None).await;
+                assert!(!r.is_error, "{}", r.status_message);
+                eprintln!("mysql {sql}: {:?}", r.column_types);
+                let kinds: Vec<ColumnKind> = r.column_types.iter().map(|t| column_kind(t)).collect();
+                use ColumnKind::*;
+                assert_eq!(kinds, vec![Other, Other, Numeric, Numeric, Numeric, Other, Other], "{sql}");
+            }
+            let _ = run_pinned_mysql_statement(&mut c, "DROP TABLE kiri_type_test", None, false).await;
+        } else {
+            eprintln!("KIRISQL_TEST_MYSQL_URL 未設定のためスキップ");
+        }
+        if let Some(mut c) = pg_conn(false).await {
+            let sql = "SELECT '030028'::varchar AS customer_no, '100041'::char(6) AS code, 1::int4 AS a, 2::int8 AS b, \
+                       1.5::numeric AS c, 0.5::float8 AS d, 'x'::text AS e, now() AS f, true AS g";
+            for q in [sql.to_string(), format!("{sql} WHERE false")] {
+                let r = execute_raw_pg(&mut c.conn, &q, None).await;
+                assert!(!r.is_error, "{}", r.status_message);
+                eprintln!("pg: {:?}", r.column_types);
+                let kinds: Vec<ColumnKind> = r.column_types.iter().map(|t| column_kind(t)).collect();
+                use ColumnKind::*;
+                assert_eq!(kinds, vec![Other, Other, Numeric, Numeric, Numeric, Numeric, Other, Other, Other], "{q}");
+            }
+        } else {
+            eprintln!("KIRISQL_TEST_PG_URL 未設定のためスキップ");
+        }
+    }
+
+    #[test]
+    fn sqlite_result_carries_declared_types() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (customer_no VARCHAR(10), qty INTEGER); INSERT INTO t VALUES ('100041', 3);")
+            .unwrap();
+        let r = execute_single_sqlite(&conn, "SELECT customer_no, qty, qty + 1 AS q2 FROM t", None);
+        assert!(!r.is_error, "{}", r.status_message);
+        assert_eq!(r.column_types, vec!["VARCHAR(10)".to_string(), "INTEGER".to_string(), String::new()]);
     }
 
     #[tokio::test]
@@ -4158,6 +4250,7 @@ mod explain_json_tests {
             execution_time_ms: 0.0,
             is_error: false,
             truncated: false,
+            column_types: Vec::new(),
         };
         assert!(first_cell_json(&mk("{\"query_block\":{}}")).is_some());
         assert!(first_cell_json(&mk("-> Table scan on t")).is_none());
