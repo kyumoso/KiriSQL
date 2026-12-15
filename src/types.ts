@@ -421,3 +421,15 @@ export interface ServerProcessList {
   processes: ServerProcess[];
   isReadOnly: boolean;
 }
+
+/** ストアドプロシージャ・関数・シーケンス（サイドバーの一覧用） */
+export interface RoutineMeta {
+  schema: string;
+  name: string;
+  kind: "PROCEDURE" | "FUNCTION" | "SEQUENCE" | string;
+  /** PostgreSQL の引数（同名の関数を見分けるのにも使う）。MySQL は null */
+  arguments: string | null;
+  /** 関数の戻り値の型 */
+  returns: string | null;
+  comment: string | null;
+}
