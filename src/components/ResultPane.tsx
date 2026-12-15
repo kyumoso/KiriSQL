@@ -17,11 +17,13 @@ import {
   Minus,
   Pencil,
   Plus,
+  Rows3,
   Search,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import ExplainPlanView from "./ExplainPlanView";
+import RecordView from "./RecordView";
 import {
   formatResultRowLimit,
   RESULT_ROW_LIMIT_CHOICES,
@@ -154,6 +156,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const hasError = useMemo(() => batch.some((b) => b.result.isError), [batch]);
   const [activeTab, setActiveTab] = useState<number>(0);
   const [showLogical, setShowLogical] = useState<boolean>(true);
+  /** 1 行を縦に並べて見せるレコードビュー */
+  const [recordView, setRecordView] = useState<boolean>(false);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [tabMenuOpen, setTabMenuOpen] = useState<boolean>(false);
@@ -1221,6 +1225,14 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             >
               論理名
             </button>
+            <button
+              className={`icon-mini-btn ${recordView ? "active" : ""}`}
+              title="レコードビュー: 選んだ行を縦に表示 (⇧⌘R / 行番号をダブルクリック)"
+              disabled={!currentSheet}
+              onClick={() => setRecordView((v) => !v)}
+            >
+              <Rows3 size={14} className="ico-blue" />
+            </button>
             {!embeddedMode && (
               <button
                 className={`icon-mini-btn ${searchOpen ? "active" : ""}`}
@@ -1459,7 +1471,35 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
       {/* Row 3: Grid or Message Log */}
       <div className="result-body">
-        {currentSheet ? (
+        {currentSheet && recordView ? (
+          <RecordView
+            columns={currentSheet.result.columns}
+            columnTypes={currentSheet.result.columnTypes}
+            columnLogicalMap={columnLogicalMap}
+            showLogical={showLogical}
+            totalRows={visibleBackingRows.length}
+            rowFrom={normSel?.rMin ?? 0}
+            rowTo={normSel ? (normSel.rMax > normSel.rMin ? normSel.rMax : normSel.rMin) : 0}
+            getRowValues={(vr) => {
+              const b = visibleBackingRows[vr];
+              return currentSheet.result.columns.map((_, ci) => (b === undefined ? null : getCellValue(b, ci)));
+            }}
+            isEdited={(vr, ci) => {
+              const b = visibleBackingRows[vr];
+              return b !== undefined && (b >= rawRowCount || `${b}:${ci}` in edits);
+            }}
+            onMove={(vr) => {
+              const c = normSel?.cMin ?? 0;
+              setSelMode("single");
+              setSelRange({ r1: vr, c1: c, r2: vr, c2: c });
+            }}
+            onCopy={(text, label) => {
+              navigator.clipboard.writeText(text).catch(() => {});
+              onToast(`${label} をコピーしました`);
+            }}
+            onClose={() => setRecordView(false)}
+          />
+        ) : currentSheet ? (
           <div
             className="grid-scroll"
             ref={gridScrollRef}
@@ -1469,7 +1509,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             tabIndex={0}
             onKeyDown={(e) => {
               if (editingCell) return;
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+              if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "r") {
+                e.preventDefault();
+                setRecordView(true);
+              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
                 e.preventDefault();
                 handleSelectAll();
               } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
@@ -1605,7 +1648,12 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                             ? "row-num-active"
                             : ""
                         }`}
-                        title="クリックまたはドラッグで行を選択"
+                        title="クリックまたはドラッグで行を選択 / ダブルクリックでレコードビュー"
+                        onDoubleClick={() => {
+                          setSelMode("rows");
+                          setSelRange({ r1: visIdx, c1: 0, r2: visIdx, c2: colCount - 1 });
+                          setRecordView(true);
+                        }}
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
                           e.preventDefault();
