@@ -5792,6 +5792,10 @@ label.share-row:hover {
 .share-folder-name {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ===== 実行中のクエリ一覧 (ProcessListModal) ===== */
 .process-modal { width: min(1120px, 94vw); height: min(680px, 90vh); }
@@ -5874,6 +5878,7 @@ label.share-row:hover {
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
+}
 
 /* よく使うSQL（スニペット）画面 */
 .snippets-modal { width: 900px; height: 580px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); }
@@ -5962,6 +5967,7 @@ label.share-row:hover {
 
 .conn-list-toolbar .mini-pill:not(.icon-only) {
   padding: 0 5px;
+}
 
 .snip-item.selected .snip-item-sub { color: #d6e6fb; }
 .snip-empty { padding: 14px 8px; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
