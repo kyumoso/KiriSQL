@@ -11,6 +11,7 @@ import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { ProcessListModal } from "./components/ProcessListModal";
 import { PrivilegesModal } from "./components/PrivilegesModal";
+import { TableDesignerModal } from "./components/TableDesignerModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
 import { SnippetsModal } from "./components/SnippetsModal";
@@ -113,6 +114,11 @@ const Workspace: React.FC = () => {
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [dumpPreselect, setDumpPreselect] = useState<string | null>(null);
   const [importPreselect, setImportPreselect] = useState<string | null>(null);
+  /** テーブル設計画面の対象（table が null なら新しいテーブル） */
+  const [designTarget, setDesignTarget] = useState<{
+    profileId: string;
+    table: { schema: string; name: string } | null;
+  } | null>(null);
   const [dummyPreselect, setDummyPreselect] = useState<string | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
   const sqlSnippets = useSqlSnippets();
@@ -359,6 +365,7 @@ const Workspace: React.FC = () => {
         onOpenDump={() => openDump(null)}
         onOpenCsv={() => modals.openModal("csv")}
         onOpenTableImport={() => openTableImport(null)}
+        onOpenNewTable={() => activeProfile && setDesignTarget({ profileId: activeProfile.id, table: null })}
         onToggleSidebar={layout.toggleSidebar}
         onToggleInspector={() => tree.setInspectorVisible((v) => !v)}
         onCheckUpdates={() => void checkForUpdates(false)}
@@ -558,6 +565,12 @@ const Workspace: React.FC = () => {
           onOpenDump={() => openDump(ctxMenu.table.name)}
           onOpenCsv={() => modals.openModal("csv")}
           onOpenTableImport={() => openTableImport(`${ctxMenu.table.schema}.${ctxMenu.table.name}`)}
+          onOpenDesigner={() =>
+            setDesignTarget({
+              profileId: ctxMenu.profileId,
+              table: { schema: ctxMenu.table.schema, name: ctxMenu.table.name },
+            })
+          }
         />
       )}
 
@@ -745,6 +758,25 @@ const Workspace: React.FC = () => {
           profile={activeProfile}
           onToast={setStatus}
           onClose={() => modals.closeModal("privileges")}
+        />
+      )}
+
+      {designTarget && profiles.find((p) => p.id === designTarget.profileId) && sessions[designTarget.profileId] && (
+        <TableDesignerModal
+          profile={profiles.find((p) => p.id === designTarget.profileId)!}
+          target={designTarget.table}
+          defaultSchema={sessions[designTarget.profileId].activeSchema}
+          isReadOnly={
+            sessions[designTarget.profileId].isReadOnly ||
+            !!profiles.find((p) => p.id === designTarget.profileId)?.isReadOnly
+          }
+          onOpenSql={(sql, title) => {
+            openSqlTab(sql, title, designTarget.profileId);
+            setDesignTarget(null);
+          }}
+          onExecuted={() => void refreshSchema(designTarget.profileId)}
+          onToast={setStatus}
+          onClose={() => setDesignTarget(null)}
         />
       )}
 

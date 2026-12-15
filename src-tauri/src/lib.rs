@@ -13,6 +13,7 @@ mod settings;
 mod share;
 mod snippets;
 mod sql_utils;
+mod table_design;
 mod ssh;
 mod storage;
 mod table_import;
@@ -395,6 +396,16 @@ async fn fetch_routine_ddl(
     arguments: Option<String>,
 ) -> Result<String, String> {
     routines::fetch_routine_ddl(&state, &profile_id, &schema, &name, &kind, arguments).await
+}
+
+#[tauri::command]
+async fn fetch_table_design(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+    table: String,
+) -> Result<table_design::TableDesign, String> {
+    table_design::fetch_table_design(&state, &profile_id, &schema, &table).await
 }
 
 #[tauri::command]
@@ -939,6 +950,7 @@ pub fn run() {
             list_routines,
             list_db_privileges,
             fetch_routine_ddl,
+            fetch_table_design,
             kill_server_process,
             generate_sql_dump,
             export_xlsx,

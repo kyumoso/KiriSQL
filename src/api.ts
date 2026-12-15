@@ -115,6 +115,9 @@ export const api = {
   /** ユーザー（ロール）と権限の一覧（見るだけ） */
   listDbPrivileges: (profileId: string) =>
     invoke<import("./types").DbPrivilegeList>("list_db_privileges", { profileId }),
+  /** テーブル設計画面用に、既存テーブルの列定義を ALTER に使える形で読む */
+  fetchTableDesign: (profileId: string, schema: string, table: string) =>
+    invoke<import("./tableDesign").TableDesign>("fetch_table_design", { profileId, schema, table }),
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
   /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */
