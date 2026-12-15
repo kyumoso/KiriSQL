@@ -8,6 +8,8 @@ import { folderOf, groupProfilesByFolder, orderedFolderNames, toggleFolderCollap
 import type { ConnectionProfile } from "../../types";
 import { ConnectionTreeNode, type TreeNodeCallbacks } from "./ConnectionTreeNode";
 import { FolderNameInput, FolderRow } from "./FolderRow";
+import { ConnDragGhost } from "./ConnDragGhost";
+import { useConnectionDrag } from "../../hooks/useConnectionDrag";
 import { ObjectInspector } from "./ObjectInspector";
 
 interface Props extends Omit<TreeNodeCallbacks, "onHoverTip"> {
@@ -21,9 +23,6 @@ interface Props extends Omit<TreeNodeCallbacks, "onHoverTip"> {
   /** 指定した接続を選んだ状態で .kiri 書き出しダイアログを開く */
   onExportProfiles: (profileIds: string[]) => void;
 }
-
-/** ドラッグ中の接続を表すデータ形式（テーブル名などの通常のテキストと区別する） */
-const DRAG_TYPE = "application/x-kirisql-profile";
 
 type FolderMenu =
   | { kind: "folder"; x: number; y: number; name: string }
@@ -48,11 +47,13 @@ export function DatabaseSidebar({
   const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<FolderMenu | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
-  // ドロップ先：フォルダ名（"" は一覧の直下）か、接続の直前
-  const [dropTarget, setDropTarget] = useState<{ folder: string; beforeId?: string } | null>(null);
 
   const { folders, ungrouped } = groupProfilesByFolder(profiles, order);
+  const displayList = [...folders.flatMap((f) => f.profiles), ...ungrouped];
+  const dnd = useConnectionDrag(
+    () => displayList,
+    (id, folder, beforeId) => void folderActions.moveProfile(id, folder, beforeId)
+  );
 
   // メニューの外を押したら閉じる
   useEffect(() => {
@@ -66,46 +67,15 @@ export function DatabaseSidebar({
     };
   }, [menu]);
 
-  const endDrag = () => {
-    setDragId(null);
-    setDropTarget(null);
-  };
-
-  /** 接続行やフォルダ行をドロップ先にするためのハンドラ */
-  const dropHandlers = (folder: string, beforeId?: string) => ({
-    onDragOver: (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = "move";
-      if (dropTarget?.folder !== folder || dropTarget?.beforeId !== beforeId) setDropTarget({ folder, beforeId });
-    },
-    onDrop: (e: React.DragEvent) => {
-      const id = e.dataTransfer.getData(DRAG_TYPE);
-      if (!id) return;
-      e.preventDefault();
-      e.stopPropagation();
-      endDrag();
-      void folderActions.moveProfile(id, folder, beforeId);
-    },
-  });
-
   const renderConn = (prof: ConnectionProfile) => (
     <ConnectionTreeNode
       key={prof.id}
       profile={prof}
       tree={tree}
       onHoverTip={setHoverTip}
-      dropBefore={!!dragId && dragId !== prof.id && dropTarget?.beforeId === prof.id}
+      dragMark={dnd.connMark(prof.id)}
       rowProps={{
-        draggable: true,
-        onDragStart: (e) => {
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData(DRAG_TYPE, prof.id);
-          setDragId(prof.id);
-        },
-        onDragEnd: endDrag,
-        ...dropHandlers(folderOf(prof), prof.id),
+        ...dnd.connProps(prof),
         onContextMenu: (e) => {
           e.preventDefault();
           setMenu({ kind: "conn", x: e.clientX, y: e.clientY, profile: prof });
@@ -153,8 +123,9 @@ export function DatabaseSidebar({
 
         <div className="db-tree-card">
           <div
-            className={`db-tree-scroll ${dragId && dropTarget?.folder === "" && !dropTarget.beforeId ? "drop-root" : ""}`}
-            {...dropHandlers("")}
+            className={`db-tree-scroll ${dnd.isRootTarget ? "drop-root" : ""}`}
+            data-kdrop="root"
+            data-kdrop-scroll
           >
             {profiles.length === 0 ? (
               <div className="tree-empty">
@@ -181,14 +152,15 @@ export function DatabaseSidebar({
                           name={f.name}
                           count={f.profiles.length}
                           expanded={!isCollapsed}
-                          dropTarget={!!dragId && dropTarget?.folder === f.name && !dropTarget.beforeId}
+                          dropTarget={dnd.isFolderTarget(f.name)}
                           onToggle={() => toggleFolderCollapsed(f.name)}
                           onRename={() => setRenaming(f.name)}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             setMenu({ kind: "folder", x: e.clientX, y: e.clientY, name: f.name });
                           }}
-                          {...dropHandlers(f.name)}
+                          data-kdrop="folder"
+                          data-folder={f.name}
                         />
                       )}
                       {!isCollapsed && f.profiles.length > 0 && (
@@ -206,6 +178,7 @@ export function DatabaseSidebar({
         {tree.inspectorVisible && <ObjectInspector tree={tree} onInsertColumn={onInsertColumn} />}
       </aside>
       <div className="v-splitter" onMouseDown={onStartResize} />
+      <ConnDragGhost drag={dnd.drag} />
 
       {menu && (
         <div

@@ -27,9 +27,9 @@ interface Props extends TreeNodeCallbacks {
   profile: ConnectionProfile;
   tree: SchemaTreeState;
   /** 接続行に付けるドラッグ・右クリックなどのハンドラ（フォルダ分け用） */
-  rowProps?: React.HTMLAttributes<HTMLDivElement>;
-  /** ドラッグ中の接続をこの行の前に落とせるとき */
-  dropBefore?: boolean;
+  rowProps?: React.HTMLAttributes<HTMLDivElement> & { [key: `data-${string}`]: string };
+  /** ドラッグ中の印（この行を動かしている／この行の前・後ろに落とせる） */
+  dragMark?: { dragging: boolean; drop: "before" | "after" | null };
 }
 
 function TreeCaret({ expanded }: { expanded: boolean }) {
@@ -75,7 +75,7 @@ export function ConnectionTreeNode({
   onHoverTip,
   onOpenSqlInNewTab,
   rowProps,
-  dropBefore,
+  dragMark,
 }: Props) {
   const envColors = useEnvColors();
   const { sessions, connectingIds, refreshSchema, disconnectProfile, switchSchema } = useConnections();
@@ -156,10 +156,16 @@ export function ConnectionTreeNode({
   const isConnExpanded = filterLow ? true : expandedNodes[`conn:${prof.id}`] ?? true;
 
   return (
-    <div className="tree-conn-block">
+    <div
+      className="tree-conn-block"
+      // 展開した中身（スキーマ・テーブル）の上に落としたときは、この接続の後ろへ
+      data-kdrop={rowProps?.["data-kdrop"] ? "conn-after" : undefined}
+      data-conn-id={prof.id}
+      data-folder={rowProps?.["data-folder"]}
+    >
       <div
         {...rowProps}
-        className={`tree-conn-row ${snap ? "connected" : "disconnected"}${dropBefore ? " drop-before" : ""}`}
+        className={`tree-conn-row ${snap ? "connected" : "disconnected"}${dragMark?.dragging ? " dragging" : ""}${dragMark?.drop ? ` drop-${dragMark.drop}` : ""}`}
         onDoubleClick={() => (snap ? onUseProfile(prof.id) : onConnect(prof))}
       >
         <span
