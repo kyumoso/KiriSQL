@@ -5,8 +5,10 @@ mod export;
 mod main_geometry;
 mod models;
 mod onepassword;
+mod privileges;
 mod processes;
 mod result_store;
+mod routines;
 mod settings;
 mod share;
 mod snippets;
@@ -364,6 +366,35 @@ async fn execute_explain(
     sql: String,
 ) -> Result<models::ExplainResult, String> {
     db::execute_explain(&state, &profile_id, &sql).await
+}
+
+#[tauri::command]
+async fn list_db_privileges(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<models::DbPrivilegeList, String> {
+    privileges::list_db_privileges(&state, &profile_id).await
+}
+
+#[tauri::command]
+async fn list_routines(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+) -> Result<Vec<models::RoutineMeta>, String> {
+    routines::list_routines(&state, &profile_id, &schema).await
+}
+
+#[tauri::command]
+async fn fetch_routine_ddl(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+    name: String,
+    kind: String,
+    arguments: Option<String>,
+) -> Result<String, String> {
+    routines::fetch_routine_ddl(&state, &profile_id, &schema, &name, &kind, arguments).await
 }
 
 #[tauri::command]
@@ -905,6 +936,9 @@ pub fn run() {
             release_data_diff,
             execute_explain,
             list_server_processes,
+            list_routines,
+            list_db_privileges,
+            fetch_routine_ddl,
             kill_server_process,
             generate_sql_dump,
             export_xlsx,

@@ -101,6 +101,20 @@ export const api = {
   executeExplain: (profileId: string, sql: string) =>
     invoke<import("./types").ExplainResult>("execute_explain", { profileId, sql }),
   /** 実行中のクエリ一覧（MySQL / PostgreSQL のみ） */
+  /** スキーマのストアドプロシージャ・関数・シーケンス（SQLite は空） */
+  listRoutines: (profileId: string, schema: string) =>
+    invoke<import("./types").RoutineMeta[]>("list_routines", { profileId, schema }),
+  fetchRoutineDdl: (r: import("./types").RoutineMeta, profileId: string) =>
+    invoke<string>("fetch_routine_ddl", {
+      profileId,
+      schema: r.schema,
+      name: r.name,
+      kind: r.kind,
+      arguments: r.arguments,
+    }),
+  /** ユーザー（ロール）と権限の一覧（見るだけ） */
+  listDbPrivileges: (profileId: string) =>
+    invoke<import("./types").DbPrivilegeList>("list_db_privileges", { profileId }),
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
   /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */

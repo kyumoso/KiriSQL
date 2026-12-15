@@ -421,3 +421,41 @@ export interface ServerProcessList {
   processes: ServerProcess[];
   isReadOnly: boolean;
 }
+
+/** ストアドプロシージャ・関数・シーケンス（サイドバーの一覧用） */
+export interface RoutineMeta {
+  schema: string;
+  name: string;
+  kind: "PROCEDURE" | "FUNCTION" | "SEQUENCE" | string;
+  /** PostgreSQL の引数（同名の関数を見分けるのにも使う）。MySQL は null */
+  arguments: string | null;
+  /** 関数の戻り値の型 */
+  returns: string | null;
+  comment: string | null;
+}
+
+/** ユーザー（PostgreSQL はロール） */
+export interface DbUser {
+  name: string;
+  /** MySQL の接続元ホスト（PostgreSQL・MariaDB のロールは null） */
+  host: string | null;
+  attributes: string[];
+  memberOf: string[];
+}
+
+export interface DbGrant {
+  /** MySQL は user@host */
+  grantee: string;
+  /** GLOBAL / DATABASE / SCHEMA / TABLE / VIEW / SEQUENCE / COLUMN */
+  level: string;
+  object: string;
+  privileges: string[];
+  grantable: boolean;
+}
+
+export interface DbPrivilegeList {
+  users: DbUser[];
+  grants: DbGrant[];
+  notes: string[];
+  truncated: boolean;
+}
