@@ -379,6 +379,7 @@ const Workspace: React.FC = () => {
             onOpenTableEditor={openTableEditor}
             onOpenEr={openErTab}
             onOpenContextMenu={popups.setCtxMenu}
+            onOpenSqlInNewTab={(sql, title, pid) => openSqlTab(sql, title, pid)}
             onExportProfiles={(ids) => sharing.openExport({ selectedIds: ids })}
           />
         )}

@@ -6,6 +6,10 @@ import type { TableContextMenuState } from "../../hooks/usePopupMenus";
 import { ENV_META, resolveProfileAccent, type ConnectionProfile, type TableMeta } from "../../types";
 import { ConnectionStatusPill, statusDotClass } from "../workspace/ConnectionStatusPill";
 import { useEnvColors } from "../../context/EnvColorsContext";
+import { useEffect, useState } from "react";
+import { api } from "../../api";
+import { RoutineFolders, type RoutineCacheEntry } from "./RoutineFolders";
+import type { RoutineMeta } from "../../types";
 
 export interface TreeNodeCallbacks {
   onConnect: (profile: ConnectionProfile) => void;
@@ -15,6 +19,8 @@ export interface TreeNodeCallbacks {
   onOpenEr: (profileId: string) => void;
   onOpenContextMenu: (menu: TableContextMenuState) => void;
   onHoverTip: (tip: { text: string; x: number; y: number } | null) => void;
+  /** ストアド・関数などの定義を新しい SQL タブで開く */
+  onOpenSqlInNewTab: (sql: string, title: string, profileId: string) => void;
 }
 
 interface Props extends TreeNodeCallbacks {
@@ -67,6 +73,7 @@ export function ConnectionTreeNode({
   onOpenEr,
   onOpenContextMenu,
   onHoverTip,
+  onOpenSqlInNewTab,
   rowProps,
   dropBefore,
 }: Props) {
@@ -75,6 +82,30 @@ export function ConnectionTreeNode({
   const { expandedNodes, toggleNode, favorites, recentTables, selectedTable } = tree;
 
   const snap = sessions[prof.id];
+  // ストアド・関数・シーケンスはスキーマを開いたときに読む。スキーマを再取得したら読み直す
+  const [routineCache, setRoutineCache] = useState<Record<string, RoutineCacheEntry>>({});
+  const [selectedRoutine, setSelectedRoutine] = useState<string | null>(null);
+  useEffect(() => {
+    setRoutineCache({});
+  }, [snap]);
+  useEffect(() => {
+    setSelectedRoutine(null);
+  }, [selectedTable]);
+  const showRoutineDdl = async (key: string, r: RoutineMeta) => {
+    setSelectedRoutine(key);
+    try {
+      tree.showDdl(await api.fetchRoutineDdl(r, prof.id));
+    } catch (e) {
+      tree.showDdl(`-- 定義を取得できませんでした: ${String(e)}`);
+    }
+  };
+  const openRoutine = async (r: RoutineMeta) => {
+    try {
+      onOpenSqlInNewTab(await api.fetchRoutineDdl(r, prof.id), r.name, prof.id);
+    } catch (e) {
+      tree.showDdl(`-- 定義を取得できませんでした: ${String(e)}`);
+    }
+  };
   const isBusy = !!connectingIds[prof.id];
   const env = ENV_META[prof.environment];
   const treeFilter = tree.treeFilters[prof.id] ?? "";
@@ -370,6 +401,22 @@ export function ConnectionTreeNode({
                     </div>
                     {isViewExp && (
                       <div className="tree-table-list">{scViews.map((t) => renderTableRow(t, "view"))}</div>
+                    )}
+
+                    {prof.engine !== "sqlite" && (
+                      <RoutineFolders
+                        profileId={prof.id}
+                        schema={sc}
+                        filterTokens={filterTokens}
+                        expanded={(k) => !!expandedNodes[k]}
+                        toggleNode={toggleNode}
+                        cache={routineCache[sc]}
+                        setCache={(entry) => setRoutineCache((prev) => ({ ...prev, [sc]: entry }))}
+                        selectedKey={selectedRoutine}
+                        onSelect={showRoutineDdl}
+                        onOpen={openRoutine}
+                        Caret={TreeCaret}
+                      />
                     )}
                   </div>
                 )}

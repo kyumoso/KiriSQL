@@ -422,3 +422,18 @@ pub struct ServerProcessList {
     /// 取得時点の保護ロック状態（ON なら停止ボタンを出さない）
     pub is_read_only: bool,
 }
+
+/// ストアドプロシージャ・関数・シーケンス（サイドバーの一覧用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineMeta {
+    pub schema: String,
+    pub name: String,
+    /// "PROCEDURE" / "FUNCTION" / "SEQUENCE"
+    pub kind: String,
+    /// PostgreSQL の引数（同名の関数を見分けるのにも使う）。MySQL は None
+    pub arguments: Option<String>,
+    /// 関数の戻り値の型
+    pub returns: Option<String>,
+    pub comment: Option<String>,
+}
