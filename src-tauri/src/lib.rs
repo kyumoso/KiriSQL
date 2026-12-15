@@ -13,6 +13,7 @@ mod settings;
 mod share;
 mod snippets;
 mod sql_utils;
+mod table_design;
 mod ssh;
 mod storage;
 mod table_import;
@@ -366,6 +367,16 @@ async fn execute_explain(
     sql: String,
 ) -> Result<models::ExplainResult, String> {
     db::execute_explain(&state, &profile_id, &sql).await
+}
+
+#[tauri::command]
+async fn fetch_table_design(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+    table: String,
+) -> Result<table_design::TableDesign, String> {
+    table_design::fetch_table_design(&state, &profile_id, &schema, &table).await
 }
 
 #[tauri::command]
@@ -936,6 +947,7 @@ pub fn run() {
             release_data_diff,
             execute_explain,
             list_server_processes,
+            fetch_table_design,
             list_routines,
             list_db_privileges,
             fetch_routine_ddl,
