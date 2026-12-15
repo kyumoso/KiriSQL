@@ -6170,3 +6170,32 @@ label.share-row:hover {
 .record-grid .record-row-diff .record-val {
   background: rgba(245, 158, 11, 0.12);
 }
+
+
+/* ---- サイドバー: ストアド・関数・シーケンス ---- */
+.tree-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-note.error {
+  color: var(--danger);
+}
+.tree-spin {
+  animation: proc-spin 0.9s linear infinite;
+}
+.tbl-logic.routine-detail {
+  color: var(--text-secondary);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+}
+.tree-table-row.selected .tbl-logic.routine-detail {
+  color: #e4f0ff;
+}

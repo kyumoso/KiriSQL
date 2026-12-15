@@ -17,20 +17,20 @@ use tokio::sync::Mutex as AsyncMutex;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-enum PoolHandle {
+pub(crate) enum PoolHandle {
     Mysql(MySqlPool),
     Postgres(PgPool),
 }
 
-struct SessionInfo {
-    pool: PoolHandle,
-    is_read_only: bool,
-    tab_server_ids: HashMap<i64, String>,
+pub(crate) struct SessionInfo {
+    pub(crate) pool: PoolHandle,
+    pub(crate) is_read_only: bool,
+    pub(crate) tab_server_ids: HashMap<i64, String>,
 }
 
 /// セッションのロックは短く持ち、プールの複製だけ取り出す
 /// （SQL 実行中にセッションのロックを持ち続けると他の操作が詰まるため）。
-async fn session_info(state: &AppState, profile_id: &str) -> Result<SessionInfo, String> {
+pub(crate) async fn session_info(state: &AppState, profile_id: &str) -> Result<SessionInfo, String> {
     let arc: Arc<AsyncMutex<ActiveSession>> = state
         .sessions
         .lock()
@@ -53,7 +53,7 @@ async fn session_info(state: &AppState, profile_id: &str) -> Result<SessionInfo,
     })
 }
 
-async fn with_timeout<T, F>(fut: F) -> Result<T, String>
+pub(crate) async fn with_timeout<T, F>(fut: F) -> Result<T, String>
 where
     F: std::future::Future<Output = Result<T, String>>,
 {
@@ -66,15 +66,15 @@ fn col_index<R: Row>(row: &R, name: &str) -> Option<usize> {
     row.columns().iter().position(|c| c.name().eq_ignore_ascii_case(name))
 }
 
-fn mysql_col(row: &MySqlRow, name: &str) -> Option<String> {
+pub(crate) fn mysql_col(row: &MySqlRow, name: &str) -> Option<String> {
     col_index(row, name).and_then(|i| mysql_cell_to_string(row, i))
 }
 
-fn pg_col(row: &PgRow, name: &str) -> Option<String> {
+pub(crate) fn pg_col(row: &PgRow, name: &str) -> Option<String> {
     col_index(row, name).and_then(|i| pg_cell_to_string(row, i))
 }
 
-fn non_empty(v: Option<String>) -> Option<String> {
+pub(crate) fn non_empty(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty())
 }
 
