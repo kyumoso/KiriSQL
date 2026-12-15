@@ -10,11 +10,11 @@ import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { ProcessListModal } from "./components/ProcessListModal";
-import { PrivilegesModal } from "./components/PrivilegesModal";
 import { globalLogicalMap } from "./logicalNames";
 import { recordRecentConnection } from "./recentConnections";
 import { StartPanel } from "./components/workspace/StartPanel";
 import { TableDesignerModal } from "./components/TableDesignerModal";
+import { PrivilegesModal } from "./components/PrivilegesModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
 import { SnippetsModal } from "./components/SnippetsModal";
@@ -766,14 +766,6 @@ const Workspace: React.FC = () => {
         />
       )}
 
-      {modals.isOpen("privileges") && activeProfile && activeSession && activeProfile.engine !== "sqlite" && (
-        <PrivilegesModal
-          profile={activeProfile}
-          onToast={setStatus}
-          onClose={() => modals.closeModal("privileges")}
-        />
-      )}
-
       {designTarget && profiles.find((p) => p.id === designTarget.profileId) && sessions[designTarget.profileId] && (
         <TableDesignerModal
           profile={profiles.find((p) => p.id === designTarget.profileId)!}
@@ -790,6 +782,14 @@ const Workspace: React.FC = () => {
           onExecuted={() => void refreshSchema(designTarget.profileId)}
           onToast={setStatus}
           onClose={() => setDesignTarget(null)}
+        />
+      )}
+
+      {modals.isOpen("privileges") && activeProfile && activeSession && activeProfile.engine !== "sqlite" && (
+        <PrivilegesModal
+          profile={activeProfile}
+          onToast={setStatus}
+          onClose={() => modals.closeModal("privileges")}
         />
       )}
 
