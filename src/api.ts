@@ -104,6 +104,17 @@ export const api = {
   /** テーブル設計画面用に、既存テーブルの列定義を ALTER に使える形で読む */
   fetchTableDesign: (profileId: string, schema: string, table: string) =>
     invoke<import("./tableDesign").TableDesign>("fetch_table_design", { profileId, schema, table }),
+  /** スキーマのストアドプロシージャ・関数・シーケンス（SQLite は空） */
+  listRoutines: (profileId: string, schema: string) =>
+    invoke<import("./types").RoutineMeta[]>("list_routines", { profileId, schema }),
+  fetchRoutineDdl: (r: import("./types").RoutineMeta, profileId: string) =>
+    invoke<string>("fetch_routine_ddl", {
+      profileId,
+      schema: r.schema,
+      name: r.name,
+      kind: r.kind,
+      arguments: r.arguments,
+    }),
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
   /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */

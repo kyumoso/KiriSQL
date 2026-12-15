@@ -41,7 +41,10 @@ export function ObjectInspector({
         </button>
       </div>
       <div className="inspector-body">
-        {!selectedTable ? (
+        {inspectorTab === "ddl" && !selectedTable && selectedDdl ? (
+          // インデックス・トリガー・ストアドなど、テーブル以外の定義
+          <pre className="inspector-ddl">{selectedDdl}</pre>
+        ) : !selectedTable ? (
           <div className="inspector-empty">テーブルを選択すると詳細を表示します</div>
         ) : inspectorTab === "cols" ? (
           <table className="inspector-table">

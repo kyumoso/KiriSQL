@@ -7,6 +7,7 @@ mod models;
 mod onepassword;
 mod processes;
 mod result_store;
+mod routines;
 mod settings;
 mod share;
 mod snippets;
@@ -375,6 +376,27 @@ async fn fetch_table_design(
     table: String,
 ) -> Result<table_design::TableDesign, String> {
     table_design::fetch_table_design(&state, &profile_id, &schema, &table).await
+}
+
+#[tauri::command]
+async fn list_routines(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+) -> Result<Vec<models::RoutineMeta>, String> {
+    routines::list_routines(&state, &profile_id, &schema).await
+}
+
+#[tauri::command]
+async fn fetch_routine_ddl(
+    state: State<'_, AppState>,
+    profile_id: String,
+    schema: String,
+    name: String,
+    kind: String,
+    arguments: Option<String>,
+) -> Result<String, String> {
+    routines::fetch_routine_ddl(&state, &profile_id, &schema, &name, &kind, arguments).await
 }
 
 #[tauri::command]
@@ -917,6 +939,8 @@ pub fn run() {
             execute_explain,
             list_server_processes,
             fetch_table_design,
+            list_routines,
+            fetch_routine_ddl,
             kill_server_process,
             generate_sql_dump,
             export_xlsx,
