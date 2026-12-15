@@ -101,6 +101,9 @@ export const api = {
   executeExplain: (profileId: string, sql: string) =>
     invoke<import("./types").ExplainResult>("execute_explain", { profileId, sql }),
   /** 実行中のクエリ一覧（MySQL / PostgreSQL のみ） */
+  /** テーブル設計画面用に、既存テーブルの列定義を ALTER に使える形で読む */
+  fetchTableDesign: (profileId: string, schema: string, table: string) =>
+    invoke<import("./tableDesign").TableDesign>("fetch_table_design", { profileId, schema, table }),
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
   /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */
