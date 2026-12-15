@@ -251,6 +251,8 @@ export interface SqlTabDoc {
   lastBatch: BatchStatementItem[];
   lastTotalMs: number;
   errorLocation: SqlErrorLocation | null;
+  /** ピン留めした結果（保存しない。アプリを閉じると消える） */
+  pinnedResults?: import("./resultCompare").PinnedResult[];
 }
 
 export const ENV_META: Record<EnvTag, { label: string; color: string }> = {
