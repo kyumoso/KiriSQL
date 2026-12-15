@@ -7164,3 +7164,82 @@ label.share-row:hover {
 .export-menu {
   min-width: 260px;
 }
+
+/* 接続一覧のドラッグ&ドロップ（ポインターイベントで動かす。useConnectionDrag） */
+body.kiri-dragging,
+body.kiri-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.conn-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding: 3px 8px 3px 5px;
+  border: 1px solid rgba(59, 136, 232, 0.7);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  opacity: 0.95;
+}
+
+.conn-drag-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-conn-row.dragging {
+  opacity: 0.42;
+}
+
+.tree-conn-row.drop-after {
+  box-shadow: inset 0 -2px 0 #3b88e8;
+}
+
+.conn-folder-empty.drop-target {
+  background: rgba(59, 136, 232, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(59, 136, 232, 0.7);
+}
+
+/* 挿入位置の線（選択中の行の上でも見えるように、背景ではなく線を重ねる） */
+.conn-list-item-card.drop-before,
+.conn-list-item-card.drop-after,
+.tree-conn-row.drop-before,
+.tree-conn-row.drop-after {
+  position: relative;
+  box-shadow: none;
+}
+
+.conn-list-item-card.drop-before::before,
+.conn-list-item-card.drop-after::after,
+.tree-conn-row.drop-before::before,
+.tree-conn-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: #3b88e8;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.conn-list-item-card.drop-before::before,
+.tree-conn-row.drop-before::before {
+  top: -2px;
+}
+
+.conn-list-item-card.drop-after::after,
+.tree-conn-row.drop-after::after {
+  bottom: -2px;
+}
