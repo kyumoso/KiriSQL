@@ -18,11 +18,18 @@ pub struct EditorSettings {
     pub line_wrapping: bool,
     /// タブ幅（インデントの空白数）
     pub tab_size: u32,
+    /// エディタ上部に桁数ルーラーを出す
+    pub show_ruler: bool,
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
-        Self { font_size: 12.5, line_wrapping: false, tab_size: 2 }
+        Self {
+            font_size: 12.5,
+            line_wrapping: false,
+            tab_size: 2,
+            show_ruler: true,
+        }
     }
 }
 
@@ -38,7 +45,10 @@ pub struct FormatSettings {
 
 impl Default for FormatSettings {
     fn default() -> Self {
-        Self { keyword_case: "upper".to_string(), indent_width: 2 }
+        Self {
+            keyword_case: "upper".to_string(),
+            indent_width: 2,
+        }
     }
 }
 
@@ -60,7 +70,9 @@ pub struct UpdateSettings {
 
 impl Default for UpdateSettings {
     fn default() -> Self {
-        Self { check_on_startup: true }
+        Self {
+            check_on_startup: true,
+        }
     }
 }
 
@@ -75,7 +87,11 @@ pub struct EnvColors {
 
 impl Default for EnvColors {
     fn default() -> Self {
-        Self { dev: "green".into(), staging: "amber".into(), prod: "red".into() }
+        Self {
+            dev: "green".into(),
+            staging: "amber".into(),
+            prod: "red".into(),
+        }
     }
 }
 
@@ -174,8 +190,10 @@ mod tests {
         assert!(s.updates.check_on_startup);
         assert_eq!(s.editor.font_size, 12.5);
         assert_eq!(s.statement_timeout(), None);
-        let s: AppSettings =
-            serde_json::from_str(r#"{"onePassword":{"enabled":true,"cliPath":"/x/op"},"future":1}"#).unwrap();
+        let s: AppSettings = serde_json::from_str(
+            r#"{"onePassword":{"enabled":true,"cliPath":"/x/op"},"future":1}"#,
+        )
+        .unwrap();
         assert!(s.one_password.enabled);
         assert_eq!(s.one_password.cli_path, "/x/op");
         // 1Password だけ保存されていた v1.2.12 の settings.json でも他は既定値になる
@@ -203,7 +221,8 @@ mod tests {
         let mut t = AppSettings::default();
         t.execution.timeout_secs = 30;
         // 「自動」の色: 欠けた項目・知らない色は既定 (開発=green / 検証=amber / 本番=red) に戻す
-        let c: AppSettings = serde_json::from_str(r#"{"envColors":{"dev":"blue","prod":"bogus"}}"#).unwrap();
+        let c: AppSettings =
+            serde_json::from_str(r#"{"envColors":{"dev":"blue","prod":"bogus"}}"#).unwrap();
         let n = c.normalized();
         assert_eq!(n.env_colors.dev, "blue");
         assert_eq!(n.env_colors.staging, "amber");

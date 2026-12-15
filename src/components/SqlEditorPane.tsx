@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+
+/** タブ切替などで外から本文を差し替えた変更（ユーザーの編集ではないので onChange に流さない） */
+const externalSync = Annotation.define<boolean>();
 import {
   Decoration,
   type DecorationSet,
@@ -764,7 +767,7 @@ interface EditorMenuState {
   canRedo: boolean;
 }
 
-const DEFAULT_EDITOR_SETTINGS: EditorSettings = { fontSize: 12.5, lineWrapping: false, tabSize: 2 };
+const DEFAULT_EDITOR_SETTINGS: EditorSettings = { fontSize: 12.5, lineWrapping: false, tabSize: 2, showRuler: true };
 
 /** 設定画面の「エディタ」欄（文字サイズ・折り返し・タブ幅）を CodeMirror の拡張にする */
 function editorSettingsExtension(s: EditorSettings): Extension {
@@ -958,7 +961,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
           },
         }),
         EditorView.updateListener.of((upd) => {
-          if (upd.docChanged) {
+          if (upd.docChanged && !upd.transactions.some((t) => t.annotation(externalSync))) {
             const nextDoc = upd.state.doc.toString();
             lastEmittedRef.current = nextDoc;
             onChangeRef.current(nextDoc);
@@ -1109,6 +1112,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
       lastEmittedRef.current = value;
       view.dispatch({
         changes: { from: 0, to: cur.length, insert: value },
+        annotations: externalSync.of(true),
       });
     }
   }, [value]);
@@ -1241,12 +1245,11 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
     ];
   };
 
-  const rulerLine =
-    "....+....10...+....20...+....30...+....40...+....50...+....60...+....70...+....80...+....90...+...100...+...110...+...120";
+  const showRuler = editorSettings.showRuler !== false;
 
   return (
     <div className="sql-editor-wrapper">
-      <div className="sql-column-ruler">{rulerLine}</div>
+      {showRuler && <ColumnRuler viewRef={viewRef} editorSettings={editorSettings} />}
       <div
         className="sql-editor-host"
         style={{
@@ -1260,3 +1263,76 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
     </div>
   );
 };
+
+/** 桁数ルーラーの文字列（"....+....10...+....20" のように 10 桁ごとに数字） */
+function rulerText(cols: number): string {
+  let out = "";
+  for (let c = 1; c <= cols; c++) {
+    if (c % 10 === 0) {
+      const n = String(c);
+      out = out.slice(0, out.length - (n.length - 1)) + n;
+    } else out += c % 5 === 0 ? "+" : ".";
+  }
+  return out;
+}
+
+/**
+ * エディタ上の桁数ルーラー。エディタと同じ文字サイズ・書体で描き、本文の 1 桁目に揃えて
+ * 横スクロールにも付いていく。
+ */
+function ColumnRuler({
+  viewRef,
+  editorSettings,
+}: {
+  viewRef: React.MutableRefObject<EditorView | null>;
+  editorSettings: EditorSettings;
+}) {
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const [offset, setOffset] = useState(42);
+  const size = Math.min(28, Math.max(9, Number(editorSettings.fontSize) || 12.5));
+
+  useEffect(() => {
+    let raf = 0;
+    let scroller: HTMLElement | null = null;
+    const sync = () => {
+      if (textRef.current && scroller) textRef.current.style.transform = `translateX(${-scroller.scrollLeft}px)`;
+    };
+    const measure = () => {
+      const view = viewRef.current;
+      const ruler = rulerRef.current;
+      if (!view || !ruler) {
+        raf = requestAnimationFrame(measure);
+        return;
+      }
+      if (scroller !== view.scrollDOM) {
+        scroller?.removeEventListener("scroll", sync);
+        scroller = view.scrollDOM;
+        scroller.addEventListener("scroll", sync, { passive: true });
+      }
+      const line = view.contentDOM.querySelector(".cm-line") as HTMLElement | null;
+      const pad = line ? parseFloat(getComputedStyle(line).paddingLeft) || 0 : 0;
+      const left = view.contentDOM.getBoundingClientRect().left + pad + scroller.scrollLeft;
+      setOffset(Math.max(0, Math.round(left - ruler.getBoundingClientRect().left)));
+      sync();
+    };
+    raf = requestAnimationFrame(measure);
+    // 行数が増えて行番号の幅が変わったときも揃え直す
+    const gutters = viewRef.current?.dom.querySelector(".cm-gutters");
+    const ro = gutters ? new ResizeObserver(() => measure()) : null;
+    if (gutters && ro) ro.observe(gutters);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      scroller?.removeEventListener("scroll", sync);
+    };
+  }, [viewRef, size]);
+
+  return (
+    <div className="sql-column-ruler" ref={rulerRef} style={{ paddingLeft: offset }}>
+      <div className="sql-column-ruler-text" ref={textRef} style={{ fontSize: `${size}px` }}>
+        {rulerText(240)}
+      </div>
+    </div>
+  );
+}

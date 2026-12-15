@@ -259,6 +259,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   長い行を右端で折り返す
                 </label>
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={draft.editor.showRuler !== false}
+                    onChange={(e) => patch("editor", { showRuler: e.target.checked })}
+                  />
+                  桁数ルーラーを表示する（....+....10 の目盛り）
+                </label>
                 <div
                   className="settings-editor-preview"
                   style={{ fontSize: `${draft.editor.fontSize}px`, tabSize: draft.editor.tabSize }}

@@ -1,3 +1,4 @@
+import type React from "react";
 import type { RefObject } from "react";
 import {
   formatResultRowLimit,
@@ -10,9 +11,8 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
-  ClipboardPaste,
-  Copy,
   Download,
+  Ellipsis,
   FolderOpen,
   GitCompare,
   Hash,
@@ -23,11 +23,8 @@ import {
   IndentDecrease,
   IndentIncrease,
   Network,
-  Redo2,
   RotateCcw,
   Save,
-  Scissors,
-  Undo2,
 } from "lucide-react";
 import type { ExecMode } from "../../hooks/useSqlExecution";
 import type { SqlEditorHandle } from "../SqlEditorPane";
@@ -50,6 +47,10 @@ interface Props {
   inTransaction: boolean;
   execMode: ExecMode;
   runMenuOpen: boolean;
+  /** 右端「その他」メニュー */
+  moreMenuOpen: boolean;
+  onToggleMoreMenu: () => void;
+  onCloseMenu: () => void;
   rollbackOnError: boolean;
   onToggleRunMenu: () => void;
   onChangeExecMode: (mode: ExecMode) => void;
@@ -76,23 +77,18 @@ interface Props {
 export function QueryToolbar(p: Props) {
   const editor = () => p.editorRef.current;
   const [rowLimit, setRowLimit] = useResultRowLimit();
+  /** メニュー項目を押したら、処理を実行してメニューを閉じる */
+  const menuItem = (fn: () => void) => () => {
+    p.onCloseMenu();
+    fn();
+  };
   return (
     <div className="a5-query-icon-bar">
-      <button className="icon-mini-btn" title="SQLファイルを開く (⌘O)" onClick={p.onOpenSql}>
-        <FolderOpen size={14} className="ico-amber" />
-      </button>
       <button className="icon-mini-btn" title="SQLをファイルへ保存 (⌘S)" onClick={p.onSaveSql}>
         <Save size={14} className="ico-blue" />
       </button>
       <button className="icon-mini-btn" title="よく使うSQL (スニペット) を開く (⌘J)" onClick={p.onOpenSnippets}>
         <LibraryBig size={14} className="ico-purple" />
-      </button>
-      <button
-        className="icon-mini-btn"
-        title="選択中のSQL (未選択なら全体) をスニペットに保存 (⇧⌘J)"
-        onClick={p.onSaveSnippet}
-      >
-        <BookmarkPlus size={14} className="ico-teal" />
       </button>
       <span className="bar-sep" />
       <div className="split-run-wrap">
@@ -148,79 +144,33 @@ export function QueryToolbar(p: Props) {
           中断
         </button>
       )}
-      <span className="bar-sep" />
-      <button className="icon-mini-btn" title="CSV / TSV ⇔ INSERT 文 変換 (⌥⌘I)" onClick={p.onOpenCsv}>
-        <ArrowLeftRight size={14} className="ico-green" />
-      </button>
       <button
-        className="icon-mini-btn"
+        className="qtb-btn"
         title="EXPLAIN 実行計画を取得 (⌘E)"
         disabled={!p.hasProfile}
         onClick={p.onExplain}
       >
         <HelpCircle size={14} className="ico-purple" />
-      </button>
-      <button
-        className="icon-mini-btn"
-        title="SQLの比較実行 (処理前/処理後 差分ハイライト)"
-        disabled={!p.hasSession}
-        onClick={p.onOpenCompare}
-      >
-        <GitCompare size={14} className="ico-blue" />
+        <span className="qtb-label">実行計画</span>
       </button>
       <span className="bar-sep" />
-      <button className="icon-mini-btn qtb-edit" title="元に戻す (⌘Z)" onClick={() => editor()?.undo()}>
-        <Undo2 size={14} className="ico-amber" />
-      </button>
-      <button className="icon-mini-btn qtb-edit" title="やり直す (⇧⌘Z)" onClick={() => editor()?.redo()}>
-        <Redo2 size={14} className="ico-green" />
-      </button>
       <button
-        className="icon-mini-btn qtb-edit"
-        title="切り取り (⌘X)"
-        onClick={() => {
-          editor()?.focus();
-          document.execCommand("cut");
-        }}
-      >
-        <Scissors size={14} className="ico-crimson" />
-      </button>
-      <button
-        className="icon-mini-btn qtb-edit"
-        title="コピー (⌘C)"
-        onClick={() => {
-          editor()?.focus();
-          document.execCommand("copy");
-        }}
-      >
-        <Copy size={14} className="ico-slate" />
-      </button>
-      <button
-        className="icon-mini-btn qtb-edit"
-        title="貼り付け (⌘V)"
-        onClick={async () => {
-          const txt = await navigator.clipboard.readText().catch(() => "");
-          if (txt) editor()?.insertAtCursor(txt);
-        }}
-      >
-        <ClipboardPaste size={14} className="ico-amber" />
-      </button>
-      <span className="bar-sep qtb-edit" />
-      <button
-        className="icon-mini-btn"
+        className="qtb-btn"
         title="コミット (COMMIT)"
         disabled={!p.hasSession || p.isExecuting}
         onClick={p.onCommit}
       >
         <CheckCircle2 size={14} className="ico-green" />
+        <span className="qtb-label">コミット</span>
       </button>
       <button
-        className="icon-mini-btn"
+        className="qtb-btn"
         title="ロールバック (ROLLBACK)"
         disabled={!p.hasSession || p.isExecuting}
         onClick={p.onRollback}
       >
         <RotateCcw size={14} className="ico-crimson" />
+        <span className="qtb-label">ロールバック</span>
       </button>
       <label
         className={`tx-auto-rb-toggle ${p.rollbackOnError ? "active" : ""}`}
@@ -239,6 +189,7 @@ export function QueryToolbar(p: Props) {
           TX 進行中
         </span>
       )}
+      <span className="bar-sep" />
       <label
         className="row-limit-picker"
         title="SELECT 結果の取得上限（次の実行から反映）。上限なしは件数が多いとメモリを多く使います"
@@ -252,25 +203,55 @@ export function QueryToolbar(p: Props) {
           ))}
         </select>
       </label>
-      <span className="bar-sep" />
-      <button className="icon-mini-btn" title="SQL自動整形 (F9)" onClick={p.onFormat}>
+      <button className="qtb-btn" title="SQL自動整形 (F9)" onClick={p.onFormat}>
         <AlignLeft size={14} className="ico-blue" />
+        <span className="qtb-label">整形</span>
       </button>
-      <button className="icon-mini-btn qtb-indent" title="選択行のコメント切替 (⌘/)" onClick={() => editor()?.toggleComment()}>
-        <Hash size={14} className="ico-green" />
-      </button>
-      <button className="icon-mini-btn qtb-indent" title="インデントを増やす" onClick={() => editor()?.indent()}>
-        <IndentIncrease size={14} className="ico-slate" />
-      </button>
-      <button className="icon-mini-btn qtb-indent" title="インデントを減らす" onClick={() => editor()?.outdent()}>
-        <IndentDecrease size={14} className="ico-slate" />
-      </button>
-      <button className="icon-mini-btn" title="ER図タブを開く (⌘G)" disabled={!p.hasSession} onClick={p.onOpenEr}>
-        <Network size={14} className="ico-purple" />
-      </button>
-      <button className="icon-mini-btn" title="SQLダンプ出力 (⇧⌘B)" disabled={!p.hasSession} onClick={p.onOpenDump}>
-        <Download size={14} className="ico-teal" />
-      </button>
+      <div className="dropdown-anchor qtb-more">
+        <button
+          className={`icon-mini-btn ${p.moreMenuOpen ? "menu-open" : ""}`}
+          title="その他の操作"
+          onClick={(e) => {
+            e.stopPropagation();
+            p.onToggleMoreMenu();
+          }}
+        >
+          <Ellipsis size={14} className="ico-slate" />
+        </button>
+        {p.moreMenuOpen && (
+          <div className="popup-menu right-align tools-menu" onClick={(e) => e.stopPropagation()}>
+            <MoreItem icon={<FolderOpen size={14} className="ico-amber" />} label="SQLファイルを開く..." hint="⌘O" onClick={menuItem(p.onOpenSql)} />
+            <MoreItem icon={<BookmarkPlus size={14} className="ico-teal" />} label="選択中のSQLをスニペットに保存..." hint="⇧⌘J" onClick={menuItem(p.onSaveSnippet)} />
+            <div className="popup-sep" />
+            <MoreItem icon={<Hash size={14} className="ico-green" />} label="選択行のコメント切替" hint="⌘/" onClick={menuItem(() => editor()?.toggleComment())} />
+            <MoreItem icon={<IndentIncrease size={14} className="ico-slate" />} label="インデントを増やす" hint="Tab" onClick={menuItem(() => editor()?.indent())} />
+            <MoreItem icon={<IndentDecrease size={14} className="ico-slate" />} label="インデントを減らす" hint="⇧Tab" onClick={menuItem(() => editor()?.outdent())} />
+            <div className="popup-sep" />
+            <MoreItem icon={<GitCompare size={14} className="ico-blue" />} label="SQLの比較実行 (処理前/処理後)..." hint="⇧⌘D" disabled={!p.hasSession} onClick={menuItem(p.onOpenCompare)} />
+            <MoreItem icon={<ArrowLeftRight size={14} className="ico-green" />} label="CSV / TSV ⇔ INSERT 文 変換..." hint="⌥⌘I" onClick={menuItem(p.onOpenCsv)} />
+            <MoreItem icon={<Network size={14} className="ico-purple" />} label="ER図タブを開く" hint="⌘G" disabled={!p.hasSession} onClick={menuItem(p.onOpenEr)} />
+            <MoreItem icon={<Download size={14} className="ico-teal" />} label="SQLダンプ出力..." hint="⇧⌘B" disabled={!p.hasSession} onClick={menuItem(p.onOpenDump)} />
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function MoreItem(props: {
+  icon: React.ReactNode;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button className="popup-item tool-item" disabled={props.disabled} onClick={props.onClick}>
+      <span className="popup-item-label">
+        <span className="tool-item-icon">{props.icon}</span>
+        {props.label}
+      </span>
+      {props.hint && <span className="popup-hint">{props.hint}</span>}
+    </button>
   );
 }
