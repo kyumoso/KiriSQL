@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-export type ThemeMode = "system" | "light" | "dark";
+/** "kiri" は桐の木目・生成り・墨・藍の和風テーマ（ライト系） */
+export type ThemeMode = "system" | "light" | "dark" | "kiri";
 
 const THEME_KEY = "kirisql.theme.v2";
 
@@ -13,13 +14,13 @@ function prefersDark(): boolean {
 /**
  * 外観モード（OS 連動 / ライト / ダーク）の状態管理。
  * - OS の外観変更を監視し、system モード時は自動追従する
- * - <html data-theme="..."> を更新し、選択内容を localStorage に保存する
+ * - <html data-theme="..."> と data-skin（桐テーマ）を更新し、選択内容を localStorage に保存する
  */
 export function useThemeMode() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem(THEME_KEY);
-      return saved === "light" || saved === "dark" ? saved : "system";
+      return saved === "light" || saved === "dark" || saved === "kiri" ? saved : "system";
     } catch {
       return "system";
     }
@@ -38,6 +39,9 @@ export function useThemeMode() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    // 桐テーマはライトの上に色と木目を重ねる（data-skin で上書き）
+    if (themeMode === "kiri") document.documentElement.setAttribute("data-skin", "kiri");
+    else document.documentElement.removeAttribute("data-skin");
     try {
       localStorage.setItem(THEME_KEY, themeMode);
     } catch {}

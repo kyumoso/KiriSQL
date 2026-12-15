@@ -1038,7 +1038,7 @@ export const ErDiagramPane: React.FC<ErDiagramPaneProps> = ({
   }, [wirePaths, focusState]);
   useEffect(() => {
     const mo = new MutationObserver(() => scheduleWireDrawRef.current());
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin"] });
     return () => mo.disconnect();
   }, []);
 

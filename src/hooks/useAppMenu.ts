@@ -18,6 +18,7 @@ export type AppMenuActionId =
   | "theme_system"
   | "theme_light"
   | "theme_dark"
+  | "theme_kiri"
   | "check_updates"
   | "open_settings"
   | "open_snippets"

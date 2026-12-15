@@ -40,6 +40,7 @@ const THEME_OPTIONS: [ThemeMode, string][] = [
   ["system", "OS の設定に合わせる"],
   ["light", "ライト"],
   ["dark", "ダーク"],
+  ["kiri", "桐（木目・生成りの和風）"],
 ];
 
 const FONT_SIZES = [11, 12, 12.5, 13, 14, 15, 16, 18, 20];

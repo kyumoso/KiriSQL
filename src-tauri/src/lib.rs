@@ -844,6 +844,7 @@ fn build_japanese_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .item(&MenuItemBuilder::with_id("theme_system", "外観: OS設定に合わせる").build(app)?)
         .item(&MenuItemBuilder::with_id("theme_light", "外観: ライトモード").build(app)?)
         .item(&MenuItemBuilder::with_id("theme_dark", "外観: ダークモード").build(app)?)
+        .item(&MenuItemBuilder::with_id("theme_kiri", "外観: 桐（和風）").build(app)?)
         .separator()
         .item(&PredefinedMenuItem::fullscreen(app, Some("フルスクリーン切替"))?)
         .build()?;

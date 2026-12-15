@@ -7158,3 +7158,98 @@ label.share-row:hover {
 .export-menu {
   min-width: 260px;
 }
+
+/* ==== 桐テーマ（data-skin="kiri"）: ライトの上に、桐の木目・生成り・墨・藍の配色を重ねる ==== */
+[data-skin="kiri"] {
+  --bg-chrome: #e8dcc5;
+  --bg-sidebar: #f1e8d6;
+  --bg-canvas: #faf5ea;
+  --bg-elevated: #e3d6bd;
+  --bg-hover: #e2d4b8;
+  --border: #c9b898;
+  --grid-line: #e2d6c0;
+  --text-primary: #2a3140;
+  --text-secondary: #6e6150;
+  --logic-green: #4b7a35;
+  --accent: #2c4a7a;
+  --danger: #b5443b;
+  --grid-hdr-phys: #e8dcc3;
+  --grid-hdr-logic: #f1e8d6;
+  --kiri-grain: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="600" height="40"%3E%3Cpath d="M0,1.5 C200,1.1 400,0.4 600,1.9" stroke="#94806a" stroke-opacity="0.31" stroke-width="0.69" fill="none"/%3E%3Cpath d="M0,5.7 C200,6.7 400,4.8 600,4.8" stroke="#a8977e" stroke-opacity="0.13" stroke-width="0.69" fill="none"/%3E%3Cpath d="M0,9.5 C200,10.3 400,8.3 600,8.9" stroke="#94806a" stroke-opacity="0.25" stroke-width="1.0" fill="none"/%3E%3Cpath d="M0,15.0 C200,13.9 400,16.1 600,14.4" stroke="#94806a" stroke-opacity="0.25" stroke-width="1.17" fill="none"/%3E%3Cpath d="M0,19.1 C200,19.6 400,17.9 600,19.3" stroke="#94806a" stroke-opacity="0.20" stroke-width="1.15" fill="none"/%3E%3Cpath d="M0,21.8 C200,20.8 400,20.9 600,22.3" stroke="#a8977e" stroke-opacity="0.31" stroke-width="1.07" fill="none"/%3E%3Cpath d="M0,27.1 C200,26.8 400,26.3 600,26.3" stroke="#94806a" stroke-opacity="0.13" stroke-width="0.9" fill="none"/%3E%3Cpath d="M0,31.1 C200,30.7 400,30.9 600,31.3" stroke="#94806a" stroke-opacity="0.14" stroke-width="1.02" fill="none"/%3E%3Cpath d="M0,35.8 C200,35.0 400,35.8 600,34.7" stroke="#94806a" stroke-opacity="0.31" stroke-width="1.17" fill="none"/%3E%3C/svg%3E');
+}
+[data-skin="kiri"] .global-top-bar,
+[data-skin="kiri"] .doc-tab-bar,
+[data-skin="kiri"] .status-bar {
+  background-color: var(--bg-chrome);
+  background-image: var(--kiri-grain);
+  background-size: 600px 40px;
+}
+[data-skin="kiri"] .global-top-bar {
+  border-bottom-color: #c4b496;
+}
+/* サイドバーにもごく薄く木目を敷く */
+[data-skin="kiri"] .db-tree-card,
+[data-skin="kiri"] .lower-inspector {
+  background-color: var(--bg-sidebar);
+}
+[data-skin="kiri"] .doc-tab.active {
+  background: var(--bg-canvas);
+}
+/* SQL エディタ（CodeMirror のテーマ色はライト固定なので上書き） */
+[data-skin="kiri"] .cm-editor {
+  background-color: var(--bg-canvas) !important;
+  color: var(--text-primary) !important;
+}
+[data-skin="kiri"] .cm-gutters {
+  background-color: #efe5d2 !important;
+  color: #8a7a62 !important;
+  border-right-color: var(--border) !important;
+}
+[data-skin="kiri"] .cm-activeLine {
+  background-color: rgba(44, 74, 122, 0.05) !important;
+}
+[data-skin="kiri"] .cm-activeLineGutter {
+  background-color: #e8dfcc !important;
+}
+[data-skin="kiri"] .cm-selectionBackground,
+[data-skin="kiri"] .cm-focused .cm-selectionBackground {
+  background-color: rgba(44, 74, 122, 0.2) !important;
+}
+/* 選択・メニューの強調色は藍 */
+[data-skin="kiri"] .popup-item:hover:not(:disabled),
+[data-skin="kiri"] .a5-conn-dd-item:hover,
+[data-skin="kiri"] .ctx-menu button:hover,
+[data-skin="kiri"] .a5-conn-dd-item.selected:hover {
+  background: #2c4a7a;
+  color: #ffffff;
+}
+[data-skin="kiri"] .popup-menu,
+[data-skin="kiri"] .a5-conn-dropdown,
+[data-skin="kiri"] .ctx-menu {
+  background: rgba(252, 249, 242, 0.97);
+  border-color: #cfc1a7;
+}
+[data-skin="kiri"] .cell-selected {
+  background: rgba(44, 74, 122, 0.18) !important;
+}
+[data-skin="kiri"] .rt-seg button.on {
+  background: rgba(44, 74, 122, 0.14);
+  color: #2c4a7a;
+}
+[data-skin="kiri"] .start-conn-go,
+[data-skin="kiri"] .ico-blue {
+  color: #2c5a9a;
+}
+[data-skin="kiri"] .modal-card {
+  background: var(--bg-canvas);
+}
+[data-skin="kiri"] .modal-header,
+[data-skin="kiri"] .modal-footer {
+  background-color: var(--bg-chrome);
+  background-image: var(--kiri-grain);
+  background-size: 600px 40px;
+}
+[data-skin="kiri"] .er-minimap {
+  --er-mm-bg: rgba(236, 226, 206, 0.92);
+  --er-mm-card: #c9b898;
+}

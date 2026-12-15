@@ -319,6 +319,7 @@ const Workspace: React.FC = () => {
     theme_system: () => setThemeMode("system"),
     theme_light: () => setThemeMode("light"),
     theme_dark: () => setThemeMode("dark"),
+    theme_kiri: () => setThemeMode("kiri"),
     check_updates: () => void checkForUpdates(false),
     open_settings: () => openSettings(),
     open_snippets: openSnippets,
