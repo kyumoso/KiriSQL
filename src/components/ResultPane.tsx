@@ -4,6 +4,7 @@ import { sortRowIndices } from "../resultSort";
 import { columnKind, isTextColumn } from "../columnTypes";
 import {
   ArrowDown,
+  BarChart3,
   ArrowUp,
   ArrowUpDown,
   Check,
@@ -27,6 +28,7 @@ import {
 import { api } from "../api";
 import ExplainPlanView from "./ExplainPlanView";
 import RecordView from "./RecordView";
+import ResultChartView from "./ResultChartView";
 import ResultCompareView, { type CompareSource } from "./ResultCompareView";
 import { MAX_PINNED_RESULTS, MAX_PINNED_ROWS, type PinnedResult } from "../resultCompare";
 import {
@@ -184,6 +186,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const [showLogical, setShowLogical] = useState<boolean>(true);
   /** 1 行を縦に並べて見せるレコードビュー */
   const [recordView, setRecordView] = useState<boolean>(false);
+  /** 結果をグラフで表示 */
+  const [chartView, setChartView] = useState<boolean>(false);
   /** ピン留めした結果との比較を表示中か（表示中なら前後の初期値） */
   const [compare, setCompare] = useState<{ beforeId: string; afterId: string } | null>(null);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
@@ -1323,9 +1327,23 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
               className={`icon-mini-btn ${recordView ? "active" : ""}`}
               title="レコードビュー: 選んだ行を縦に表示 (⇧⌘R / 行番号をダブルクリック)"
               disabled={!currentSheet}
-              onClick={() => setRecordView((v) => !v)}
+              onClick={() => {
+                setRecordView((v) => !v);
+                setChartView(false);
+              }}
             >
               <Rows3 size={14} className="ico-blue" />
+            </button>
+            <button
+              className={`icon-mini-btn ${chartView ? "active" : ""}`}
+              title="結果をグラフで表示（棒・折れ線）"
+              disabled={!currentSheet}
+              onClick={() => {
+                setChartView((v) => !v);
+                setRecordView(false);
+              }}
+            >
+              <BarChart3 size={14} className="ico-teal" />
             </button>
             {onPinnedChange && (
               <button
@@ -1606,6 +1624,25 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             showLogical={showLogical}
             primaryKeyColumns={primaryKeyColumns}
             onClose={() => setCompare(null)}
+          />
+        ) : currentSheet && chartView ? (
+          <ResultChartView
+            result={currentSheet.result}
+            columnLogicalMap={columnLogicalMap}
+            onSaveSvg={async (svg) => {
+              const path = await api.saveFileDialog(
+                buildXlsxDefaultFileName(connectionName, "グラフ").replace(/\.xlsx$/, ".svg"),
+                [{ name: "SVG 画像", extensions: ["svg"] }]
+              );
+              if (!path) return;
+              try {
+                await api.writeTextFile(path, svg);
+                onToast(`グラフを保存しました: ${path}`);
+              } catch (e) {
+                onToast(`保存に失敗しました: ${String(e)}`);
+              }
+            }}
+            onClose={() => setChartView(false)}
           />
         ) : currentSheet && recordView ? (
           <RecordView
