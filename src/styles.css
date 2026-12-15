@@ -6199,3 +6199,107 @@ label.share-row:hover {
 .tree-table-row.selected .tbl-logic.routine-detail {
   color: #e4f0ff;
 }
+
+
+/* ---- 結果のピン留め・比較 ---- */
+.result-tab-btn.pinned {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: rgba(201, 128, 24, 0.55);
+  background: rgba(245, 158, 11, 0.1);
+}
+.result-tab-btn.pinned.active {
+  background: var(--bg-canvas);
+  box-shadow: inset 0 2px 0 #c98018;
+}
+.result-tab-unpin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  color: var(--text-secondary);
+}
+.result-tab-unpin:hover {
+  background: var(--bg-hover);
+  color: var(--danger);
+}
+.compare-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.compare-pick select {
+  font-size: 12px;
+  max-width: 220px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.compare-chips {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.compare-chip {
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+.compare-chip.on {
+  opacity: 1;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.compare-chip.chip-changed.on { background: rgba(245, 158, 11, 0.22); border-color: rgba(201, 128, 24, 0.6); }
+.compare-chip.chip-added.on { background: rgba(24, 160, 88, 0.2); border-color: rgba(24, 160, 88, 0.6); }
+.compare-chip.chip-deleted.on { background: rgba(220, 48, 52, 0.18); border-color: rgba(220, 48, 52, 0.55); }
+.compare-chip.chip-same.on { background: var(--bg-elevated); }
+.compare-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--grid-line);
+}
+.compare-grid td {
+  white-space: nowrap;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compare-grid th.compare-key-col {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.compare-grid .compare-kind {
+  font-weight: 700;
+  font-size: 11px;
+}
+.compare-grid .compare-old {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+  font-weight: 400;
+}
+.compare-grid .compare-arrow {
+  margin: 0 4px;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.compare-grid .compare-empty {
+  text-align: center;
+  padding: 18px;
+  color: var(--text-secondary);
+}

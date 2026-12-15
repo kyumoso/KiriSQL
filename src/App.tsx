@@ -522,6 +522,8 @@ const Workspace: React.FC = () => {
                     onCancelExecution={exec.cancelExecution}
                     onToast={setStatus}
                     onReloadCurrentQuery={exec.execute}
+                    pinnedResults={activeTab.pinnedResults ?? []}
+                    onPinnedChange={(next) => updateActiveTab({ pinnedResults: next })}
                   />
                 </div>
               </div>
