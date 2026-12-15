@@ -16,6 +16,9 @@ import {
   Layers,
   Minus,
   Pencil,
+  GitCompare,
+  Pin,
+  PinOff,
   Plus,
   Rows3,
   Search,
@@ -24,6 +27,8 @@ import {
 import { api } from "../api";
 import ExplainPlanView from "./ExplainPlanView";
 import RecordView from "./RecordView";
+import ResultCompareView, { type CompareSource } from "./ResultCompareView";
+import { MAX_PINNED_RESULTS, MAX_PINNED_ROWS, type PinnedResult } from "../resultCompare";
 import {
   formatResultRowLimit,
   RESULT_ROW_LIMIT_CHOICES,
@@ -115,6 +120,9 @@ interface ResultPaneProps {
   onCancelExecution?: () => void;
   onToast: (msg: string) => void;
   onReloadCurrentQuery: () => void;
+  /** このタブでピン留めした結果（再実行しても残る） */
+  pinnedResults?: PinnedResult[];
+  onPinnedChange?: (next: PinnedResult[]) => void;
 }
 
 export const ResultPane: React.FC<ResultPaneProps> = ({
@@ -126,7 +134,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   engine,
   profileId,
   connectionName = null,
-  isReadOnly,
+  isReadOnly: connReadOnly,
   tables,
   embeddedMode = false,
   externalSearchQuery,
@@ -138,8 +146,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   onCancelExecution,
   onToast,
   onReloadCurrentQuery,
+  pinnedResults = [],
+  onPinnedChange,
 }) => {
-  const sheets = useMemo(
+  const batchSheets = useMemo(
     () =>
       batch
         .filter((b) => !b.result.isError && b.result.columns.length > 0)
@@ -148,9 +158,25 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
           sql: b.sql,
           preview: b.preview,
           result: b.result,
-          resultId: b.resultId,
+          resultId: b.resultId as string | undefined,
+          pinnedId: undefined as string | undefined,
         })),
     [batch]
+  );
+  // ピン留めした結果は、実行結果のタブの後ろに並べる（読み取り専用）
+  const sheets = useMemo(
+    () => [
+      ...batchSheets,
+      ...pinnedResults.map((p) => ({
+        title: `${p.label} (${p.result.rows.length}件)`,
+        sql: p.sql,
+        preview: p.sql.slice(0, 200),
+        result: p.result,
+        resultId: undefined as string | undefined,
+        pinnedId: p.id as string | undefined,
+      })),
+    ],
+    [batchSheets, pinnedResults]
   );
 
   const hasError = useMemo(() => batch.some((b) => b.result.isError), [batch]);
@@ -158,6 +184,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const [showLogical, setShowLogical] = useState<boolean>(true);
   /** 1 行を縦に並べて見せるレコードビュー */
   const [recordView, setRecordView] = useState<boolean>(false);
+  /** ピン留めした結果との比較を表示中か（表示中なら前後の初期値） */
+  const [compare, setCompare] = useState<{ beforeId: string; afterId: string } | null>(null);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [tabMenuOpen, setTabMenuOpen] = useState<boolean>(false);
@@ -240,7 +268,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     } else {
       setActiveTab(0);
     }
-  }, [batch, hasError, sheets.length]);
+  }, [batch, hasError, batchSheets.length]);
 
   useEffect(() => {
     if (explainResult && !embeddedMode) {
@@ -295,6 +323,59 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   }, []);
 
   const currentSheet = activeTab < sheets.length ? sheets[activeTab] : null;
+  // ピン留めした結果は編集しない
+  const isReadOnly = connReadOnly || !!currentSheet?.pinnedId;
+
+  // ---- ピン留めと比較 ----
+  const compareSources: CompareSource[] = useMemo(
+    () =>
+      sheets.map((s, i) => ({
+        id: s.pinnedId ?? `cur:${i}`,
+        label: s.pinnedId ? s.title : `いまの${s.title}`,
+        result: s.result,
+      })),
+    [sheets]
+  );
+  const handleTogglePin = () => {
+    if (!currentSheet || !onPinnedChange) return;
+    if (currentSheet.pinnedId) {
+      onPinnedChange(pinnedResults.filter((p) => p.id !== currentSheet.pinnedId));
+      onToast("ピン留めを外しました");
+      return;
+    }
+    if (currentSheet.result.rows.length > MAX_PINNED_ROWS) {
+      onToast(`ピン留めできるのは ${MAX_PINNED_ROWS.toLocaleString("ja-JP")} 行までです`);
+      return;
+    }
+    const now = new Date();
+    const hhmmss = now.toLocaleTimeString("ja-JP", { hour12: false });
+    const pin: PinnedResult = {
+      id: `pin-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
+      label: `📌 ${hhmmss}`,
+      sql: currentSheet.sql,
+      pinnedAt: now.getTime(),
+      // 未コミットの編集は含めず、取得したときの値を残す
+      result: currentSheet.result,
+    };
+    const next = [...pinnedResults, pin];
+    const dropped = next.length > MAX_PINNED_RESULTS ? next.length - MAX_PINNED_RESULTS : 0;
+    onPinnedChange(next.slice(dropped));
+    onToast(
+      dropped > 0
+        ? `ピン留めしました（${MAX_PINNED_RESULTS}件を超えたので一番古いピンを外しました）`
+        : "ピン留めしました。SQL を流し直したあと「比較」で違いを確認できます"
+    );
+  };
+  useEffect(() => {
+    if (pinnedResults.length === 0) setCompare(null);
+  }, [pinnedResults.length]);
+  const openCompare = () => {
+    if (pinnedResults.length === 0 || sheets.length < 2) return;
+    const curIdx = currentSheet && !currentSheet.pinnedId ? activeTab : 0;
+    const before = currentSheet?.pinnedId ?? pinnedResults[pinnedResults.length - 1].id;
+    const after = batchSheets.length > 0 ? `cur:${curIdx}` : compareSources.find((c) => c.id !== before)!.id;
+    setCompare({ beforeId: before, afterId: after });
+  };
   const rawRowCount = currentSheet?.result.rows.length ?? 0;
   const colCount = currentSheet?.result.columns.length ?? 0;
 
@@ -1066,12 +1147,25 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
           >
             {sheets.map((s, idx) => (
               <button
-                key={idx}
-                className={`result-tab-btn ${activeTab === idx ? "active" : ""}`}
+                key={s.pinnedId ?? idx}
+                className={`result-tab-btn ${activeTab === idx ? "active" : ""} ${s.pinnedId ? "pinned" : ""}`}
                 onClick={() => setActiveTab(idx)}
-                title={s.preview}
+                title={s.pinnedId ? `ピン留めした結果（読み取り専用）\n${s.preview}` : s.preview}
               >
                 {s.title}
+                {s.pinnedId && onPinnedChange && (
+                  <span
+                    className="result-tab-unpin"
+                    title="ピン留めを外す"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPinnedChange(pinnedResults.filter((p) => p.id !== s.pinnedId));
+                      if (activeTab >= idx) setActiveTab(Math.max(0, activeTab - 1));
+                    }}
+                  >
+                    <X size={10} />
+                  </span>
+                )}
               </button>
             ))}
             <button
@@ -1233,6 +1327,38 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             >
               <Rows3 size={14} className="ico-blue" />
             </button>
+            {onPinnedChange && (
+              <button
+                className={`icon-mini-btn ${currentSheet?.pinnedId ? "active" : ""}`}
+                title={
+                  currentSheet?.pinnedId
+                    ? "ピン留めを外す"
+                    : "この結果をピン留め（SQL を流し直しても残り、あとで比較できます）"
+                }
+                disabled={!currentSheet}
+                onClick={handleTogglePin}
+              >
+                {currentSheet?.pinnedId ? (
+                  <PinOff size={13} className="ico-amber" />
+                ) : (
+                  <Pin size={13} className="ico-amber" />
+                )}
+              </button>
+            )}
+            {onPinnedChange && (
+              <button
+                className={`icon-mini-btn ${compare ? "active" : ""}`}
+                title={
+                  pinnedResults.length === 0
+                    ? "ピン留めした結果があると、いまの結果と比較できます"
+                    : "ピン留めした結果と比較"
+                }
+                disabled={pinnedResults.length === 0 || sheets.length < 2}
+                onClick={() => (compare ? setCompare(null) : openCompare())}
+              >
+                <GitCompare size={13} className="ico-purple" />
+              </button>
+            )}
             {!embeddedMode && (
               <button
                 className={`icon-mini-btn ${searchOpen ? "active" : ""}`}
@@ -1471,7 +1597,17 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
       {/* Row 3: Grid or Message Log */}
       <div className="result-body">
-        {currentSheet && recordView ? (
+        {compare && sheets.length >= 2 ? (
+          <ResultCompareView
+            sources={compareSources}
+            initialBeforeId={compare.beforeId}
+            initialAfterId={compare.afterId}
+            columnLogicalMap={columnLogicalMap}
+            showLogical={showLogical}
+            primaryKeyColumns={primaryKeyColumns}
+            onClose={() => setCompare(null)}
+          />
+        ) : currentSheet && recordView ? (
           <RecordView
             columns={currentSheet.result.columns}
             columnTypes={currentSheet.result.columnTypes}
