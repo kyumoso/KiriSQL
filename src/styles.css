@@ -6063,6 +6063,115 @@ label.share-row:hover {
   color: var(--text-primary);
 }
 
+/* ---- レコードビュー（1 行を縦に表示） ---- */
+.record-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.record-view-empty {
+  padding: 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.record-view-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--bg-chrome);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.record-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.record-nav-pos {
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.record-nav-note {
+  color: var(--text-secondary);
+  margin-left: 4px;
+}
+.record-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+}
+.record-filter input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  width: 200px;
+}
+.record-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.record-col-count {
+  color: var(--text-secondary);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.record-view-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+}
+.kiri-grid.record-grid {
+  width: max-content;
+  min-width: 0;
+}
+.record-grid td,
+.record-grid th {
+  vertical-align: top;
+}
+.record-grid .record-col-name {
+  font-weight: 600;
+  background: var(--grid-hdr-phys);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-grid .record-col-logical {
+  color: var(--logic-green);
+  background: var(--grid-hdr-logic);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-grid .record-col-type {
+  color: var(--text-secondary);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+}
+.record-grid .record-val {
+  white-space: pre-wrap;
+  word-break: break-all;
+  min-width: 160px;
+  max-width: 560px;
+}
+.record-grid .record-row-diff .record-val {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+
 /* ---- テーブル設計 ---- */
 .designer-modal {
   width: min(1240px, 96vw);
