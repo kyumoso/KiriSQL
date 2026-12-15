@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { TableMeta } from "../types";
 
 /** 画面上のドロップダウンメニュー */
-export type PopupMenuId = "doc" | "more" | "connDrop" | "runDrop" | "delim";
+export type PopupMenuId = "doc" | "more" | "tools" | "editorMore" | "connDrop" | "runDrop" | "delim";
 
 export interface TableContextMenuState {
   x: number;

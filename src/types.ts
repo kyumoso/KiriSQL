@@ -333,6 +333,8 @@ export interface EditorSettings {
   lineWrapping: boolean;
   /** タブ幅（インデントの空白数） */
   tabSize: number;
+  /** エディタ上部に桁数ルーラーを出す */
+  showRuler: boolean;
 }
 
 export type KeywordCase = "upper" | "lower" | "keep";

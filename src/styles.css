@@ -115,6 +115,16 @@ body,
   cursor: default;
 }
 
+.top-btn.menu-open {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.top-btn-caret {
+  margin-left: -2px;
+  color: var(--text-secondary);
+}
+
 .top-btn.ro-active {
   background: rgba(226, 100, 92, 0.20);
   border-color: var(--danger);
@@ -632,9 +642,19 @@ body,
   border-top-width: 2px;
 }
 
+.doc-tab-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 閉じるボタン: 普段は控えめなグレー。選択中のタブとマウスを乗せたタブだけ × を出す。
+ * 未保存のタブは × の代わりに ● を出し、マウスを乗せると × に替わる */
 .doc-tab-close {
-  width: 15px;
-  height: 15px;
+  position: relative;
+  width: 16px;
+  height: 16px;
   border: none;
   border-radius: 3px;
   background: transparent;
@@ -646,13 +666,38 @@ body,
   justify-content: center;
 }
 
-.doc-tab.active .doc-tab-close {
-  background: #d9655c;
-  color: #ffffff;
+.doc-tab-close .doc-tab-x {
+  visibility: hidden;
 }
 
-.doc-tab.active .doc-tab-close:hover {
-  background: #e54f45;
+.doc-tab.active .doc-tab-close .doc-tab-x,
+.doc-tab:hover .doc-tab-close .doc-tab-x {
+  visibility: visible;
+}
+
+.doc-tab-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.doc-tab-dirty {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.doc-tab.dirty .doc-tab-close .doc-tab-x {
+  visibility: hidden;
+}
+
+.doc-tab.dirty .doc-tab-close:hover .doc-tab-x {
+  visibility: visible;
+}
+
+.doc-tab.dirty .doc-tab-close:hover .doc-tab-dirty {
+  display: none;
 }
 
 .doc-tab-plus {
@@ -891,7 +936,7 @@ body,
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border);
   padding-left: 42px;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
   font-size: 9.5px;
   color: var(--text-secondary);
   line-height: 16px;
@@ -5218,7 +5263,7 @@ label.share-row:hover {
 }
 
 /* 上部バー: 全ラベルが収まらない幅ではアイコンのみ（名前はツールチップ） */
-@container (max-width: 1180px) {
+@container (max-width: 900px) {
   .global-top-bar .top-btn-label {
     display: none;
   }
@@ -5227,21 +5272,18 @@ label.share-row:hover {
   }
 }
 
-/* エディタツールバー: 編集系(⌘Z/⌘X/⌘C/⌘V で代替可) → インデント系 → ROLLBACK表記短縮 の順に畳む
+/* エディタツールバー: 幅が足りないときはボタンの文字を隠してアイコンだけにする
  * （境界値は取得上限の選択欄 約100px 分を含む） */
-@container (max-width: 785px) {
-  .a5-query-icon-bar .qtb-edit {
+@container (max-width: 720px) {
+  .a5-query-icon-bar .qtb-label {
     display: none;
+  }
+  .a5-query-icon-bar .qtb-btn {
+    padding: 0 4px;
   }
 }
 
-@container (max-width: 655px) {
-  .a5-query-icon-bar .qtb-indent {
-    display: none;
-  }
-}
-
-@container (max-width: 580px) {
+@container (max-width: 560px) {
   .tx-auto-rb-toggle .rb-full {
     display: none;
   }
@@ -6814,4 +6856,311 @@ label.share-row:hover {
 }
 .designer-confirm.prod {
   color: var(--danger);
+}
+
+/* ---- 上部バーの「ツール」メニュー ---- */
+.tools-menu {
+  min-width: 290px;
+  max-height: 560px;
+}
+.popup-head {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+.tool-item .popup-item-label {
+  gap: 8px;
+}
+.tool-item-icon {
+  display: inline-flex;
+  width: 16px;
+  justify-content: center;
+}
+.tool-item:hover:not(:disabled) .tool-item-icon svg {
+  color: #ffffff;
+}
+
+/* ---- エディタツールバー: 文字付きボタンと「その他」メニュー ---- */
+.qtb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.qtb-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+.qtb-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.a5-query-icon-bar > .qtb-more {
+  margin-left: auto;
+}
+.icon-mini-btn.menu-open {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+/* ルーラーの目盛りはエディタと同じ文字サイズで描き、本文の桁に揃える */
+.sql-column-ruler:has(.sql-column-ruler-text) {
+  height: auto;
+  min-height: 16px;
+}
+.sql-column-ruler-text {
+  line-height: 1.3;
+  font-size: inherit;
+  will-change: transform;
+}
+
+/* ---- 未接続のときのスタート画面（結果欄の場所に出す） ---- */
+.start-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-canvas);
+  border-top: 1px solid var(--border);
+}
+.start-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 22px 24px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.start-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.start-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.start-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.start-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-weight: 400;
+}
+.start-search input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  width: 180px;
+}
+.start-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: -6px;
+}
+.start-conn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.start-conn:last-child {
+  border-bottom: 0;
+}
+.start-conn:hover {
+  background: var(--bg-hover);
+}
+.start-conn-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.start-conn-folder {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.start-conn-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.start-conn-recent {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+.start-conn-go {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0a84ff;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.start-conn:hover .start-conn-go {
+  opacity: 1;
+}
+.start-none,
+.start-empty {
+  padding: 18px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.start-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.start-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.start-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.start-action:hover {
+  background: var(--bg-hover);
+}
+.start-action kbd,
+.start-tip kbd {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: var(--bg-canvas);
+}
+.start-tip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ---- 結果ツールバー: 表示切替（表 / 縦 / グラフ）と文字付きボタン ---- */
+.rt-seg {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.rt-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  padding: 0 7px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rt-seg button:last-child {
+  border-right: 0;
+}
+.rt-seg button:hover:not(.on) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.rt-seg button.on {
+  background: rgba(10, 132, 255, 0.14);
+  color: #0a6fd6;
+  font-weight: 700;
+}
+[data-theme="dark"] .rt-seg button.on {
+  background: rgba(10, 132, 255, 0.24);
+  color: #7cbcff;
+}
+.rt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rt-pill:hover:not(:disabled),
+.rt-pill.active {
+  background: var(--bg-hover);
+}
+.rt-pill:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rt-pill.commit {
+  background: rgba(15, 168, 107, 0.16);
+  border-color: rgba(41, 204, 133, 0.72);
+  color: #0d8a57;
+  font-weight: 700;
+}
+[data-theme="dark"] .rt-pill.commit {
+  color: #4ceaa0;
+}
+.export-menu {
+  min-width: 260px;
 }

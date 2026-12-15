@@ -14,6 +14,8 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  FileText,
+  Table2,
   Layers,
   Minus,
   Pencil,
@@ -37,6 +39,7 @@ import {
   useResultRowLimit,
 } from "../resultRowLimit";
 import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import { logicalMapForSql } from "../logicalNames";
 import {
   DEFAULT_EXTRACTOR,
   EXTRACTORS,
@@ -132,7 +135,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   totalMs,
   progress,
   batchMeta = null,
-  columnLogicalMap,
+  columnLogicalMap: globalColumnLogicalMap,
   engine,
   profileId,
   connectionName = null,
@@ -198,6 +201,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   // 結果ペインは overflow で切られるので、メニューは画面座標 (position: fixed) で出す
   const [copyMenuPos, setCopyMenuPos] = useState<React.CSSProperties>({});
   const copyAnchorRef = useRef<HTMLDivElement | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
+  const [exportMenuPos, setExportMenuPos] = useState<React.CSSProperties>({});
+  const exportAnchorRef = useRef<HTMLDivElement | null>(null);
   const [elapsedLive, setElapsedLive] = useState<number>(0);
 
   // Column sorting & drag-resize widths
@@ -306,11 +312,13 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       } else if (e.key === "Escape") {
         setCellCtxMenu(null);
         setCopyMenuOpen(false);
+        setExportMenuOpen(false);
       }
     };
     const onClick = () => {
       setCellCtxMenu(null);
       setCopyMenuOpen(false);
+      setExportMenuOpen(false);
     };
     const onUp = () => {
       draggingSelRef.current = false;
@@ -327,6 +335,11 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   }, []);
 
   const currentSheet = activeTab < sheets.length ? sheets[activeTab] : null;
+  // 結果の SQL が参照しているテーブルから論理名を引く（列名だけで引くと別テーブルの論理名が付く）
+  const columnLogicalMap = useMemo(
+    () => logicalMapForSql(tables, currentSheet?.sql, globalColumnLogicalMap),
+    [tables, currentSheet?.sql, globalColumnLogicalMap]
+  );
   // ピン留めした結果は編集しない
   const isReadOnly = connReadOnly || !!currentSheet?.pinnedId;
 
@@ -1264,6 +1277,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
         {currentSheet && (
           <div className="result-toolbar-btns">
+            {/* 編集: 行追加・削除・セル編集。変更があるときだけ「反映 / 取消」を出す */}
             <button
               className="icon-mini-btn"
               title="行追加 — 新規行を追加"
@@ -1288,34 +1302,57 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             >
               <Pencil size={13} className="ico-blue" />
             </button>
+            {stagedCount > 0 && (
+              <>
+                <button
+                  className="rt-pill commit"
+                  title={`編集した内容を DB に反映（コミット）: ${stagedCount}件`}
+                  disabled={isReadOnly}
+                  onClick={handleCommitEdits}
+                >
+                  <Check size={13} strokeWidth={2.5} /> 反映 {stagedCount}件
+                </button>
+                <button className="rt-pill" title="編集した内容をすべて取り消す" onClick={handleDiscardAllStaged}>
+                  <X size={13} strokeWidth={2.5} /> 取消
+                </button>
+              </>
+            )}
 
             <span className="bar-sep" />
 
-            <button
-              className={`icon-mini-btn ${
-                stagedCount > 0 && !isReadOnly ? "dml-commit-ready" : ""
-              }`}
-              title={
-                stagedCount > 0
-                  ? `編集した内容をコミット (${stagedCount}件)`
-                  : "編集した内容をコミット"
-              }
-              disabled={isReadOnly || stagedCount === 0}
-              onClick={handleCommitEdits}
-            >
-              <Check size={15} strokeWidth={2.5} />
-            </button>
-            <button
-              className={`icon-mini-btn ${stagedCount > 0 ? "dml-cancel-ready" : ""}`}
-              title="編集した内容をキャンセル"
-              disabled={stagedCount === 0}
-              onClick={handleDiscardAllStaged}
-            >
-              <X size={15} strokeWidth={2.5} />
-            </button>
-
-            <span className="bar-sep" />
-
+            {/* 表示: 表 / 縦（レコード）/ グラフ の切替 */}
+            <div className="rt-seg" role="group" aria-label="表示の切替">
+              <button
+                className={!recordView && !chartView ? "on" : ""}
+                title="表で表示"
+                onClick={() => {
+                  setRecordView(false);
+                  setChartView(false);
+                }}
+              >
+                <Table2 size={13} /> 表
+              </button>
+              <button
+                className={recordView && !chartView ? "on" : ""}
+                title="レコードビュー: 選んだ行を縦に表示 (⇧⌘R / 行番号をダブルクリック)"
+                onClick={() => {
+                  setRecordView(true);
+                  setChartView(false);
+                }}
+              >
+                <Rows3 size={13} /> 縦
+              </button>
+              <button
+                className={chartView ? "on" : ""}
+                title="結果をグラフで表示（棒・折れ線）"
+                onClick={() => {
+                  setChartView(true);
+                  setRecordView(false);
+                }}
+              >
+                <BarChart3 size={13} /> グラフ
+              </button>
+            </div>
             <button
               className={`mini-pill ${showLogical ? "active" : ""}`}
               title="論理名2段ヘッダ表示切替"
@@ -1323,28 +1360,17 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             >
               論理名
             </button>
-            <button
-              className={`icon-mini-btn ${recordView ? "active" : ""}`}
-              title="レコードビュー: 選んだ行を縦に表示 (⇧⌘R / 行番号をダブルクリック)"
-              disabled={!currentSheet}
-              onClick={() => {
-                setRecordView((v) => !v);
-                setChartView(false);
-              }}
-            >
-              <Rows3 size={14} className="ico-blue" />
-            </button>
-            <button
-              className={`icon-mini-btn ${chartView ? "active" : ""}`}
-              title="結果をグラフで表示（棒・折れ線）"
-              disabled={!currentSheet}
-              onClick={() => {
-                setChartView((v) => !v);
-                setRecordView(false);
-              }}
-            >
-              <BarChart3 size={14} className="ico-teal" />
-            </button>
+            {!embeddedMode && (
+              <button
+                className={`icon-mini-btn ${searchOpen ? "active" : ""}`}
+                title="結果内検索・絞り込み (⌥⌘F)"
+                onClick={() => setSearchOpen((v) => !v)}
+              >
+                <Search size={13} />
+              </button>
+            )}
+
+            {onPinnedChange && <span className="bar-sep" />}
             {onPinnedChange && (
               <button
                 className={`icon-mini-btn ${currentSheet?.pinnedId ? "active" : ""}`}
@@ -1377,15 +1403,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                 <GitCompare size={13} className="ico-purple" />
               </button>
             )}
-            {!embeddedMode && (
-              <button
-                className={`icon-mini-btn ${searchOpen ? "active" : ""}`}
-                title="結果内検索・絞り込み (⌥⌘F)"
-                onClick={() => setSearchOpen((v) => !v)}
-              >
-                <Search size={13} />
-              </button>
-            )}
+
+            <span className="bar-sep" />
+
             <div className="dropdown-anchor copy-split" ref={copyAnchorRef}>
               <button
                 className="icon-mini-btn copy-split-main"
@@ -1451,36 +1471,86 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                 </div>
               )}
             </div>
-            <button
-              className="icon-mini-btn"
-              title="Excel出力 — 現在の結果タブを .xlsx 保存"
-              onClick={() => handleExportXlsx(false)}
-            >
-              <FileSpreadsheet size={14} className="ico-green" />
-            </button>
-            {!embeddedMode && sheets.length > 1 && (
+            <div className="dropdown-anchor" ref={exportAnchorRef}>
               <button
-                className="icon-mini-btn"
-                title="全タブExcel — 全結果タブを1つの .xlsx に一括保存"
-                onClick={() => handleExportXlsx(true)}
+                className={`rt-pill ${exportMenuOpen ? "active" : ""}`}
+                title="ファイルに保存（Excel / CSV / TSV）"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCopyMenuOpen(false);
+                  const rect = exportAnchorRef.current?.getBoundingClientRect();
+                  if (rect) {
+                    const below = window.innerHeight - rect.bottom - 12;
+                    const up = below < 200 && rect.top > below;
+                    const right = Math.max(8, window.innerWidth - rect.right);
+                    setExportMenuPos(
+                      up
+                        ? { position: "fixed", right, bottom: window.innerHeight - rect.top + 4, top: "auto" }
+                        : { position: "fixed", right, top: rect.bottom + 4 }
+                    );
+                  }
+                  setExportMenuOpen((v) => !v);
+                }}
               >
-                <Layers size={14} className="ico-teal" />
+                <Download size={12} className="ico-amber" /> 保存
+                <ChevronDown size={11} />
               </button>
-            )}
-            <button
-              className="mini-pill"
-              title="TSV 保存"
-              onClick={() => handleExportDelimited(true)}
-            >
-              TSV
-            </button>
-            <button
-              className="mini-pill"
-              title="CSV (UTF-8 BOM) 保存"
-              onClick={() => handleExportDelimited(false)}
-            >
-              <Download size={12} className="ico-amber" /> CSV
-            </button>
+              {exportMenuOpen && (
+                <div className="popup-menu export-menu" style={exportMenuPos} onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className="popup-item tool-item"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExportXlsx(false);
+                    }}
+                  >
+                    <span className="popup-item-label">
+                      <span className="tool-item-icon"><FileSpreadsheet size={14} className="ico-green" /></span>
+                      Excel (.xlsx) — この結果
+                    </span>
+                  </button>
+                  {!embeddedMode && sheets.length > 1 && (
+                    <button
+                      className="popup-item tool-item"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleExportXlsx(true);
+                      }}
+                    >
+                      <span className="popup-item-label">
+                        <span className="tool-item-icon"><Layers size={14} className="ico-teal" /></span>
+                        Excel (.xlsx) — 全部の結果タブを 1 ファイルに
+                      </span>
+                    </button>
+                  )}
+                  <div className="popup-sep" />
+                  <button
+                    className="popup-item tool-item"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExportDelimited(false);
+                    }}
+                  >
+                    <span className="popup-item-label">
+                      <span className="tool-item-icon"><FileText size={14} className="ico-amber" /></span>
+                      CSV (UTF-8 BOM 付き)
+                    </span>
+                  </button>
+                  <button
+                    className="popup-item tool-item"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExportDelimited(true);
+                    }}
+                  >
+                    <span className="popup-item-label">
+                      <span className="tool-item-icon"><FileText size={14} className="ico-slate" /></span>
+                      TSV (タブ区切り)
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

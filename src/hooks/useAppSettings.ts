@@ -4,7 +4,7 @@ import { DEFAULT_ENV_COLORS, normalizeEnvColors, type AppSettings } from "../typ
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onePassword: { enabled: false, cliPath: "" },
-  editor: { fontSize: 12.5, lineWrapping: false, tabSize: 2 },
+  editor: { fontSize: 12.5, lineWrapping: false, tabSize: 2, showRuler: true },
   format: { keywordCase: "upper", indentWidth: 2 },
   execution: { timeoutSecs: 0 },
   updates: { checkOnStartup: true },

@@ -525,7 +525,7 @@ kbd {
 
     <div class="legend">
       <div class="legend-item"><strong><span class="pin">1</span> ドキュメントタブ</strong>SQL シート・テーブルエディタ・ER図をタブで並列管理できます。タブ上部のカラーラインで接続先の環境区分を判別できます。</div>
-      <div class="legend-item"><strong><span class="pin">2</span> グローバルツールバー &amp; メニュー</strong>接続設定、保護ロック、ダミー投入、データ比較、移行DDL、定義書出力へ素早くアクセスできます。外観（ライト / ダーク）は「表示」メニューか設定画面で切り替えます。</div>
+      <div class="legend-item"><strong><span class="pin">2</span> グローバルツールバー &amp; メニュー</strong>左側に新規SQL・開く・接続・テーブル検索・保護ロック・SQL履歴、右側の「ツール▾」にデータ比較・移行DDL・一括実行・取り込み・ダミー投入・ダンプ・ER図・テーブル作成・実行中のクエリ・ユーザーと権限をまとめています。どこにも接続していないときは、結果欄に最近使った接続の一覧（スタート画面）が出て、クリックで接続できます。外観（ライト / ダーク）は「表示」メニューか設定画面で切り替えます。</div>
       <div class="legend-item"><strong><span class="pin">3</span> DBツリー &amp; 左下プロパティペイン</strong>接続中DBは緑のアクセントラインとバッジで識別。<kbd>F12</kbd> でツリー表示を切替可能。テーブル選択でカラム・DDL・論理名を左下ペインに即表示します。</div>
       <div class="legend-item"><strong><span class="pin">4</span> ステータスバー &amp; SQL区切り切替</strong>右下の <code>SQL区切り : ";"</code> をクリックすると、<code>;</code>（標準）、<code>/</code>（PL/SQL）、<code>GO</code>（SQL Server）を切り替えられます。</div>
     </div>
@@ -561,7 +561,7 @@ kbd {
       <div class="legend-item"><strong>補完候補の操作 (<kbd>Tab</kbd> / <kbd>⇧Tab</kbd> / <kbd>Enter</kbd>)</strong><kbd>Tab</kbd> で次の候補へ移動（候補が1件のみなら即確定）、<kbd>⇧Tab</kbd> で前の候補へ移動、<kbd>Enter</kbd> で確定します。日本語論理名やスネークケース頭文字での絞り込みにも対応します。</div>
       <div class="legend-item"><strong>よく使うSQL (スニペット) (<kbd>⌘J</kbd> / <kbd>⇧⌘J</kbd>)</strong>エディタで SQL を選択して <kbd>⇧⌘J</kbd>（未選択なら全体）で名前を付けて保存できます。保存したスニペットは補完候補に ★ 付きで出るので、名前やメモの一部を入力して <kbd>Enter</kbd> で挿入できます。<kbd>⌘J</kbd> の一覧では検索・編集・削除・新規タブで開くができます。SQL 内に <code>${テーブル}</code> のように書くと、挿入後に <kbd>Tab</kbd> で順に入力欄を移動できます。</div>
       <div class="legend-item"><strong>バインド変数 (<code class="param">:param</code> / <code class="param">@param</code>)</strong>SQL 内にバインド変数が含まれる場合、実行時に入力モーダルが自動で開き、文字列・数値/生SQL・NULL を指定して実行できます（直前の入力値を記憶）。</div>
-      <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>ツールバーの <code>?</code> アイコンから実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
+      <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>エディタツールバーの「実行計画」から実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
       <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
       <div class="legend-item"><strong>SQLの比較実行 (処理前 / 処理後)</strong>同一 SQL の実行結果をスナップショット比較し、更新処理前後の差分をセル単位でハイライト確認できます。</div>
     </div>
@@ -598,16 +598,16 @@ kbd {
     </div>
 
     <div class="legend">
-      <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、<code>✓</code> で一括コミット、<code>✕</code> で全破棄します。</div>
+      <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、変更があるときに出る「反映 N件」で一括コミット、「取消」で全破棄します。表示は「表 / 縦 / グラフ」で切り替え、ファイル保存は「保存▾」（Excel / CSV / TSV）から行えます。</div>
       <div class="legend-item"><strong><span class="pin green">2</span> ソート・選択・範囲集計</strong>カラムヘッダ押下で昇順→降順→解除ソート。左上 <code>No</code> クリックまたは <kbd>⌘A</kbd> で全選択、行番号ドラッグで行選択、<code>Shift+ヘッダクリック</code> で列選択。ドラッグ選択時は合計・平均・最小・最大を自動集計します。</div>
-      <div class="legend-item"><strong>レコードビュー（縦表示）</strong>行番号をダブルクリック、または結果ツールバーの縦表示ボタン / <kbd>⇧⌘R</kbd> で、選んだ行を「列名・論理名・型・値」の縦並びで表示します。<kbd>↑</kbd><kbd>↓</kbd> で前後の行へ移動、列名・値での絞り込みや NULL 列を隠すこともできます。複数行を選んでいると最大 20 行を横に並べ、値が違う列を色付けして比較できます。</div>
+      <div class="legend-item"><strong>レコードビュー（縦表示）</strong>行番号をダブルクリック、または結果ツールバーの「縦」 / <kbd>⇧⌘R</kbd> で、選んだ行を「列名・論理名・型・値」の縦並びで表示します。<kbd>↑</kbd><kbd>↓</kbd> で前後の行へ移動、列名・値での絞り込みや NULL 列を隠すこともできます。複数行を選んでいると最大 20 行を横に並べ、値が違う列を色付けして比較できます。</div>
       <div class="legend-item"><strong>結果のピン留め・比較</strong>結果ツールバーのピンで、いまの結果をタブに残せます（SQL を流し直しても消えず、読み取り専用。1 タブ 5 件まで・アプリを閉じると消えます）。比較ボタンで、ピンといまの結果を照合キー（主キーや id 列、または行の順番）で突き合わせ、変更・追加・削除された行を色分けして表示します。更新処理の前後確認に便利です。</div>
-      <div class="legend-item"><strong>結果のグラフ</strong>結果ツールバーのグラフボタンで、結果を棒グラフ・折れ線で表示します。X 軸の列と値（数値の列、最大 8 列）を選べ、日付らしい列は折れ線で始まります。同じ X の行は合計して表示、マウスを乗せると値を表示、「SVG保存」で画像として保存できます。</div>
+      <div class="legend-item"><strong>結果のグラフ</strong>結果ツールバーの「グラフ」で、結果を棒グラフ・折れ線で表示します。X 軸の列と値（数値の列、最大 8 列）を選べ、日付らしい列は折れ線で始まります。同じ X の行は合計して表示、マウスを乗せると値を表示、「SVG保存」で画像として保存できます。</div>
       <div class="legend-item"><strong>セル拡大エディタ &amp; 右クリックコピー</strong>長文・JSON セルは拡大ポップアップで整形・編集・NULL設定が可能。右クリックから「値のみコピー」「<code>IN ('a', 'b')</code> 形式」「Markdown テーブル」「TSV / CSV / Excel (.xlsx)」で出力できます。</div>
       <div class="legend-item"><strong>ストアド・関数・シーケンス</strong>DBツリーの各スキーマの下にある「ストアド・関数」「シーケンス」を開くと一覧を読み込みます（MySQL / MariaDB / PostgreSQL）。クリックで左下の「ソース」に定義を表示、ダブルクリックで定義を新しい SQL タブに開きます。PostgreSQL の同名関数は引数ごとに別の行で表示します。</div>
       <div class="legend-item"><strong>ユーザーと権限の一覧</strong>メニューの「ユーザーと権限の一覧...」で、ユーザー（PostgreSQL はロール）ごとに、サーバー全体・データベース・スキーマ・テーブル・列の権限を一覧できます（見るだけで、権限は変更しません）。MySQL では接続ユーザーに見える範囲だけ表示されます。「コピー」で Excel に貼り付けできます。</div>
       <div class="legend-item"><strong>テーブルエディタ WHERE 補完 &amp; 定義タブ</strong>DBツリーでテーブルをダブルクリックすると専用タブが開き、WHERE句のカラム補完、上限切替（200〜全件）、マーカーフィルタ、カラム・外部キー・インデックス・トリガー・DDL 確認が行えます。</div>
-      <div class="legend-item"><strong>テーブル設計（列の追加・変更）</strong>DBツリーでテーブルを右クリック →「テーブルを設計（列の追加・変更）...」で、列名・型・NOT NULL・既定値・自動採番・主キー・論理名（コメント）を表で編集できます。新規作成はメニュー →「新しいテーブルを作成...」。実行される <code>CREATE TABLE</code> / <code>ALTER TABLE</code> を下に表示し、「SQL タブに出力」で確認してから流すことも、「実行...」で確認のうえ直接実行することもできます。列の削除・型変更には警告が出ます。保護ロック中は実行できません。インデックス・外部キーは SQL タブで変更してください。</div>
+      <div class="legend-item"><strong>テーブル設計（列の追加・変更）</strong>DBツリーでテーブルを右クリック →「テーブルを設計（列の追加・変更）...」で、列名・型・NOT NULL・既定値・自動採番・主キー・論理名（コメント）を表で編集できます。新規作成は「ツール▾」→「新しいテーブルを作成...」。実行される <code>CREATE TABLE</code> / <code>ALTER TABLE</code> を下に表示し、「SQL タブに出力」で確認してから流すことも、「実行...」で確認のうえ直接実行することもできます。列の削除・型変更には警告が出ます。保護ロック中は実行できません。インデックス・外部キーは SQL タブで変更してください。</div>
     </div>
   </section>
 

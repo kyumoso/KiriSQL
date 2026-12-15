@@ -10,6 +10,9 @@ import { DummyDataModal } from "./components/DummyDataModal";
 import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { ProcessListModal } from "./components/ProcessListModal";
+import { globalLogicalMap } from "./logicalNames";
+import { recordRecentConnection } from "./recentConnections";
+import { StartPanel } from "./components/workspace/StartPanel";
 import { TableDesignerModal } from "./components/TableDesignerModal";
 import { PrivilegesModal } from "./components/PrivilegesModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
@@ -139,17 +142,11 @@ const Workspace: React.FC = () => {
   const activeReadOnly = activeSession?.isReadOnly ?? activeProfile?.isReadOnly ?? false;
   const activeAccent = activeProfile ? resolveProfileAccent(activeProfile, appSettings.envColors) : undefined;
 
-  // カラム名 → 論理名（結果ペイン等のヘッダ表示用）
-  const columnLogicalMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    if (!activeSession) return map;
-    for (const t of activeSession.tables) {
-      for (const c of t.columns) {
-        if (c.logicalComment) map[c.name.toLowerCase()] = c.logicalComment;
-      }
-    }
-    return map;
-  }, [activeSession]);
+  // カラム名 → 論理名（結果ペイン等のヘッダ表示用）。テーブルによって論理名が違う列名は入れない
+  const columnLogicalMap = useMemo(
+    () => (activeSession ? globalLogicalMap(activeSession.tables) : {}),
+    [activeSession]
+  );
 
   /**
    * 接続して、アクティブタブの接続先にする。接続できたらツリーを展開する。
@@ -160,6 +157,7 @@ const Workspace: React.FC = () => {
       const result = await connectProfile(profile);
       if (result.status === "cancelled") return null;
       if (result.status === "connected") {
+        recordRecentConnection(profile.id);
         const schema = result.snapshot.activeSchema;
         tree.expandNodes([`conn:${profile.id}`, `sc:${profile.id}:${schema}`, `tbls:${profile.id}:${schema}`]);
       }
@@ -340,6 +338,8 @@ const Workspace: React.FC = () => {
         isReadOnly={!!(activeSession?.isReadOnly ?? activeProfile?.isReadOnly)}
         docMenuOpen={popups.openMenu === "doc"}
         moreMenuOpen={popups.openMenu === "more"}
+        toolsMenuOpen={popups.openMenu === "tools"}
+        onToggleToolsMenu={() => popups.toggleMenu("tools")}
         onToggleDocMenu={() => popups.toggleMenu("doc")}
         onToggleMoreMenu={() => popups.toggleMenu("more")}
         onCloseMenu={popups.closeMenu}
@@ -469,6 +469,9 @@ const Workspace: React.FC = () => {
                 runMenuOpen={popups.openMenu === "runDrop"}
                 rollbackOnError={exec.rollbackOnError}
                 onToggleRunMenu={() => popups.toggleMenu("runDrop")}
+                moreMenuOpen={popups.openMenu === "editorMore"}
+                onToggleMoreMenu={() => popups.toggleMenu("editorMore")}
+                onCloseMenu={popups.closeMenu}
                 onChangeExecMode={(m) => {
                   exec.setExecMode(m);
                   popups.closeMenu();
@@ -514,6 +517,15 @@ const Workspace: React.FC = () => {
                 </div>
                 <div className="h-splitter" onMouseDown={layout.startEditorSplitDrag} />
                 <div className="result-pane-wrap">
+                  {connectedProfiles.length === 0 && activeTab.lastBatch.length === 0 && !exec.progress ? (
+                    <StartPanel
+                      profiles={profiles}
+                      onConnect={(p) => void connectAndBind(p)}
+                      onOpenConnections={() => modals.openModal("connections")}
+                      onOpenSql={files.openSqlFile}
+                      onOpenHelp={openHelp}
+                    />
+                  ) : (
                   <ResultPane
                     batch={activeTab.lastBatch}
                     totalMs={activeTab.lastTotalMs}
@@ -534,6 +546,7 @@ const Workspace: React.FC = () => {
                     pinnedResults={activeTab.pinnedResults ?? []}
                     onPinnedChange={(next) => updateActiveTab({ pinnedResults: next })}
                   />
+                  )}
                 </div>
               </div>
             </>
