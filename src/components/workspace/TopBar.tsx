@@ -39,6 +39,7 @@ interface Props {
   onOpenDummy: () => void;
   onOpenHistory: () => void;
   onOpenProcesses: () => void;
+  onOpenPrivileges: () => void;
   onOpenDataDiff: () => void;
   onOpenMigration: () => void;
   onExportSchemaDoc: (fmt: SchemaDocFormat) => void;
@@ -195,6 +196,14 @@ export function TopBar(p: Props) {
                 onClick={menuItem(p.onOpenProcesses)}
               >
                 <span>実行中のクエリ一覧 / 停止...</span>
+              </button>
+              <button
+                className="popup-item"
+                disabled={!p.canListProcesses}
+                title={p.canListProcesses ? undefined : "MySQL / PostgreSQL に接続中のときに使えます"}
+                onClick={menuItem(p.onOpenPrivileges)}
+              >
+                <span>ユーザーと権限の一覧...</span>
               </button>
               <button className="popup-item" onClick={menuItem(p.onOpenCsv)}>
                 <span>CSV / TSV ⇔ INSERT 文 変換...</span><span className="popup-hint">⌥⌘I</span>

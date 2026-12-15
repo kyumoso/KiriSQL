@@ -433,3 +433,29 @@ export interface RoutineMeta {
   returns: string | null;
   comment: string | null;
 }
+
+/** ユーザー（PostgreSQL はロール） */
+export interface DbUser {
+  name: string;
+  /** MySQL の接続元ホスト（PostgreSQL・MariaDB のロールは null） */
+  host: string | null;
+  attributes: string[];
+  memberOf: string[];
+}
+
+export interface DbGrant {
+  /** MySQL は user@host */
+  grantee: string;
+  /** GLOBAL / DATABASE / SCHEMA / TABLE / VIEW / SEQUENCE / COLUMN */
+  level: string;
+  object: string;
+  privileges: string[];
+  grantable: boolean;
+}
+
+export interface DbPrivilegeList {
+  users: DbUser[];
+  grants: DbGrant[];
+  notes: string[];
+  truncated: boolean;
+}

@@ -11,6 +11,7 @@ import { ErDiagramPane } from "./components/ErDiagramPane";
 import { HistoryModal } from "./components/HistoryModal";
 import { ProcessListModal } from "./components/ProcessListModal";
 import { TableDesignerModal } from "./components/TableDesignerModal";
+import { PrivilegesModal } from "./components/PrivilegesModal";
 import { MigrationDdlModal } from "./components/MigrationDdlModal";
 import { ResultPane } from "./components/ResultPane";
 import { SnippetsModal } from "./components/SnippetsModal";
@@ -352,6 +353,7 @@ const Workspace: React.FC = () => {
         onOpenDummy={() => openDummy(null)}
         onOpenHistory={openHistory}
         onOpenProcesses={() => modals.openModal("processes")}
+        onOpenPrivileges={() => modals.openModal("privileges")}
         onOpenDataDiff={() => modals.openModal("dataDiff")}
         onOpenMigration={() => modals.openModal("migration")}
         onExportSchemaDoc={(fmt) => {
@@ -767,6 +769,14 @@ const Workspace: React.FC = () => {
           onExecuted={() => void refreshSchema(designTarget.profileId)}
           onToast={setStatus}
           onClose={() => setDesignTarget(null)}
+        />
+      )}
+
+      {modals.isOpen("privileges") && activeProfile && activeSession && activeProfile.engine !== "sqlite" && (
+        <PrivilegesModal
+          profile={activeProfile}
+          onToast={setStatus}
+          onClose={() => modals.closeModal("privileges")}
         />
       )}
 

@@ -5,6 +5,7 @@ mod export;
 mod main_geometry;
 mod models;
 mod onepassword;
+mod privileges;
 mod processes;
 mod result_store;
 mod routines;
@@ -376,6 +377,14 @@ async fn fetch_table_design(
     table: String,
 ) -> Result<table_design::TableDesign, String> {
     table_design::fetch_table_design(&state, &profile_id, &schema, &table).await
+}
+
+#[tauri::command]
+async fn list_db_privileges(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<models::DbPrivilegeList, String> {
+    privileges::list_db_privileges(&state, &profile_id).await
 }
 
 #[tauri::command]
@@ -940,6 +949,7 @@ pub fn run() {
             list_server_processes,
             fetch_table_design,
             list_routines,
+            list_db_privileges,
             fetch_routine_ddl,
             kill_server_process,
             generate_sql_dump,

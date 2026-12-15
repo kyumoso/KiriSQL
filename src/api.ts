@@ -115,6 +115,9 @@ export const api = {
       kind: r.kind,
       arguments: r.arguments,
     }),
+  /** ユーザー（ロール）と権限の一覧（見るだけ） */
+  listDbPrivileges: (profileId: string) =>
+    invoke<import("./types").DbPrivilegeList>("list_db_privileges", { profileId }),
   listServerProcesses: (profileId: string) =>
     invoke<import("./types").ServerProcessList>("list_server_processes", { profileId }),
   /** terminate = false: クエリだけ停止 / true: 接続ごと切断。保護ロック中はエラー */

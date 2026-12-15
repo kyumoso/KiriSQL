@@ -437,3 +437,41 @@ pub struct RoutineMeta {
     pub returns: Option<String>,
     pub comment: Option<String>,
 }
+
+/// ユーザー（PostgreSQL はロール）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbUser {
+    pub name: String,
+    /// MySQL の接続元ホスト（PostgreSQL・MariaDB のロールは None）
+    pub host: Option<String>,
+    /// SUPERUSER / ログイン不可 / ロック中 など
+    pub attributes: Vec<String>,
+    /// 所属するロール（PostgreSQL）
+    pub member_of: Vec<String>,
+}
+
+/// 1 つの対象に対する、あるユーザーの権限
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbGrant {
+    /// ユーザー表示名（MySQL は user@host）
+    pub grantee: String,
+    /// GLOBAL / DATABASE / SCHEMA / TABLE / VIEW / SEQUENCE / COLUMN
+    pub level: String,
+    /// 対象（schema.table など。GLOBAL は空）
+    pub object: String,
+    pub privileges: Vec<String>,
+    /// WITH GRANT OPTION 付きか
+    pub grantable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbPrivilegeList {
+    pub users: Vec<DbUser>,
+    pub grants: Vec<DbGrant>,
+    /// 権限不足で一部しか見えないときなどの注記
+    pub notes: Vec<String>,
+    pub truncated: bool,
+}

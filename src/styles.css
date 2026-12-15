@@ -6304,6 +6304,315 @@ label.share-row:hover {
   color: var(--text-secondary);
 }
 
+/* ---- 結果のグラフ ---- */
+.chart-view {
+  --viz-surface: var(--bg-canvas);
+  --viz-grid: #e6e9ee;
+  --viz-axis: #9aa3b2;
+  --viz-hover: rgba(36, 108, 209, 0.07);
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-5: #ee7fac;
+  --viz-6: #008a17;
+  --viz-7: #6a4ce2;
+  --viz-8: #ec4647;
+}
+[data-theme="dark"] .chart-view {
+  --viz-grid: #2c313c;
+  --viz-axis: #5b6475;
+  --viz-hover: rgba(120, 160, 230, 0.08);
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-5: #e24d8b;
+  --viz-6: #0aac23;
+  --viz-7: #9887ef;
+  --viz-8: #eb6263;
+}
+.chart-kind {
+  display: inline-flex;
+  gap: 3px;
+}
+.chart-series-pick {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.chart-none {
+  color: var(--text-secondary);
+}
+.chart-series-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.chart-series-chip.on {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+.chart-series-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.chart-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  border: 1.5px solid;
+  flex-shrink: 0;
+}
+.chart-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.chart-svg {
+  display: block;
+}
+.chart-tick {
+  font-size: 11px;
+  fill: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.chart-axis-title {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+.chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  min-width: 140px;
+  max-width: 260px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+.chart-tooltip-title {
+  font-weight: 700;
+  margin-bottom: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chart-tooltip-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.chart-tooltip-val {
+  font-variant-numeric: tabular-nums;
+}
+
+
+
+/* ---- ユーザーと権限 ---- */
+.privileges-modal .proc-lock-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.priv-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--border);
+}
+.priv-users {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+.priv-user-filter {
+  margin: 6px;
+}
+.priv-user-filter input {
+  width: 100%;
+}
+.priv-user-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 4px 6px;
+}
+.priv-user {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.priv-user:hover {
+  background: var(--bg-hover);
+}
+.priv-user.selected {
+  background: #246cd1;
+  color: #ffffff;
+}
+.priv-user-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.priv-user-host {
+  color: var(--text-secondary);
+  margin-left: 1px;
+}
+.priv-user.selected .priv-user-host,
+.priv-user.selected .priv-user-count {
+  color: #e4f0ff;
+}
+.priv-user-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.priv-user-attrs {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding-left: 19px;
+}
+.priv-attr {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.priv-attr.warn {
+  background: rgba(220, 48, 52, 0.14);
+  color: var(--danger);
+}
+.priv-user.selected .priv-attr {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+.priv-grants {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.priv-grants .grid-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.priv-user-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--grid-line);
+}
+.priv-member {
+  color: var(--text-secondary);
+}
+.priv-grid {
+  width: 100%;
+}
+.priv-grid td {
+  vertical-align: top;
+}
+.priv-grid .priv-grantee {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.priv-grid .priv-object {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+}
+.priv-grid .priv-privs {
+  white-space: normal;
+}
+.priv-chip {
+  display: inline-block;
+  margin: 1px 3px 1px 0;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  background: var(--bg-elevated);
+}
+.priv-chip.strong {
+  background: rgba(36, 108, 209, 0.16);
+  color: var(--accent);
+  font-weight: 700;
+}
+.priv-grid .priv-grantable {
+  text-align: center;
+  color: var(--logic-green);
+}
+.priv-level {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.priv-level.lv-global { color: var(--danger); font-weight: 700; }
+.priv-level.lv-database,
+.priv-level.lv-schema { color: #c97a16; }
+.priv-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+}
+.priv-search input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  width: 220px;
+  min-width: 0;
+}
+.priv-user-filter input {
+  width: 100%;
+}
+
+
 
 
 
