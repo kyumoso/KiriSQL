@@ -1,6 +1,6 @@
 [package]
 name = "kirisql"
-version = "1.3.1"
+version = "1.3.2"
 description = "KiriSQL - Rust + TypeScript (Tauri v2) Desktop SQL Client"
 authors = ["KiriSQL"]
 edition = "2021"
