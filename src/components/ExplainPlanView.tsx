@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, ChevronRight, Copy } from "lucide-react";
 import type { ExplainResult } from "../types";
 import { formatPlanNumber, parseExplain, type PlanNode } from "../explainPlan";
 
 const VIEW_KEY = "kirisql.explainView";
+const DETAIL_WIDTH_KEY = "kirisql.explainDetailWidth";
+const DETAIL_DEFAULT_W = 320;
+const DETAIL_MIN_W = 200;
+/** ツリー側に最低限残す幅（styles.css の .explain-detail max-width と合わせる） */
+const TREE_MIN_W = 160;
+
+function loadDetailWidth(): number {
+  const n = Number(localStorage.getItem(DETAIL_WIDTH_KEY));
+  return Number.isFinite(n) && n >= DETAIL_MIN_W ? n : DETAIL_DEFAULT_W;
+}
 type ViewMode = "tree" | "table";
 
 /** 重さ 0..1 をバーの色に（緑 → 黄 → 赤） */
@@ -35,6 +45,34 @@ export default function ExplainPlanView({ result }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [detailW, setDetailW] = useState<number>(loadDetailWidth);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  /** 詳細パネル左端のつまみをドラッグして幅を変える（HTML5 DnD は実アプリで効かないため pointer events） */
+  const startDetailResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = handle.parentElement?.offsetWidth ?? detailW;
+    const bodyW = bodyRef.current?.clientWidth ?? 0;
+    const maxW = Math.max(DETAIL_MIN_W, bodyW - TREE_MIN_W);
+    let latest = startW;
+    const onMove = (ev: PointerEvent) => {
+      latest = Math.round(Math.min(maxW, Math.max(DETAIL_MIN_W, startW + (startX - ev.clientX))));
+      setDetailW(latest);
+    };
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      localStorage.setItem(DETAIL_WIDTH_KEY, String(latest));
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
 
   useEffect(() => {
     setCollapsed(new Set());
@@ -187,7 +225,7 @@ export default function ExplainPlanView({ result }: Props) {
       </div>
 
       {effectiveMode === "tree" && plan ? (
-        <div className="explain-body">
+        <div className="explain-body" ref={bodyRef}>
           <div className="explain-tree" role="tree">
             <div className="explain-tree-hdr" style={{ gridTemplateColumns: gridCols }}>
               <span className="et-op">操作</span>
@@ -286,34 +324,45 @@ export default function ExplainPlanView({ result }: Props) {
               );
             })}
           </div>
-          <div className="explain-detail">
-            {selected ? (
-              <>
-                <div className="explain-detail-title">
-                  {selected.label}
-                  {selected.relation && <span className="et-rel">{selected.relation}</span>}
-                </div>
-                {selected.warnings.length > 0 && (
-                  <div className="explain-detail-warn">{selected.warnings.join(" / ")}</div>
-                )}
-                {selected.props.length === 0 ? (
-                  <div className="explain-detail-empty">属性はありません</div>
-                ) : (
-                  <table className="explain-props">
-                    <tbody>
+          <div className="explain-detail" style={{ width: detailW }}>
+            <div
+              className="explain-detail-resizer"
+              onPointerDown={startDetailResize}
+              onDoubleClick={() => {
+                setDetailW(DETAIL_DEFAULT_W);
+                localStorage.removeItem(DETAIL_WIDTH_KEY);
+              }}
+              title="ドラッグで幅を変更（ダブルクリックで元に戻す）"
+              role="separator"
+              aria-orientation="vertical"
+            />
+            <div className="explain-detail-scroll">
+              {selected ? (
+                <>
+                  <div className="explain-detail-title">
+                    {selected.label}
+                    {selected.relation && <span className="et-rel">{selected.relation}</span>}
+                  </div>
+                  {selected.warnings.length > 0 && (
+                    <div className="explain-detail-warn">{selected.warnings.join(" / ")}</div>
+                  )}
+                  {selected.props.length === 0 ? (
+                    <div className="explain-detail-empty">属性はありません</div>
+                  ) : (
+                    <dl className="explain-props">
                       {selected.props.map(([k, v], i) => (
-                        <tr key={`${k}-${i}`}>
-                          <th>{k}</th>
-                          <td>{v}</td>
-                        </tr>
+                        <div className="explain-prop" key={`${k}-${i}`}>
+                          <dt title={k}>{k}</dt>
+                          <dd>{v}</dd>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                )}
-              </>
-            ) : (
-              <div className="explain-detail-empty">ノードを選択すると詳細を表示します</div>
-            )}
+                    </dl>
+                  )}
+                </>
+              ) : (
+                <div className="explain-detail-empty">ノードを選択すると詳細を表示します</div>
+              )}
+            </div>
           </div>
         </div>
       ) : (

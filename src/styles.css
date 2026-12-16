@@ -3727,6 +3727,8 @@ textarea {
 .explain-host {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -3734,6 +3736,7 @@ textarea {
 .explain-view {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -3829,6 +3832,7 @@ textarea {
 .explain-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
 }
 
@@ -4090,13 +4094,38 @@ textarea {
 }
 
 .explain-detail {
-  width: 300px;
+  /* 幅は JS で指定（ドラッグで変更可）。狭いときはツリー側に最低 160px 残す */
   flex: none;
+  min-width: 200px;
+  max-width: calc(100% - 160px);
+  position: relative;
+  display: flex;
   border-left: 1px solid var(--grid-line);
-  overflow: auto;
-  padding: 8px 10px;
   background: var(--bg-canvas);
   font-size: 11.5px;
+}
+
+.explain-detail-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 10px;
+}
+
+.explain-detail-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.explain-detail-resizer:hover,
+.explain-detail-resizer:active {
+  background: var(--accent);
+  opacity: 0.5;
 }
 
 .explain-detail-title {
@@ -4115,31 +4144,39 @@ textarea {
   color: var(--text-secondary);
 }
 
+/* 項目名は最長のものに合わせ（最大 60%）、収まらない分は … で省略（全文はツールチップ）。値は折り返す */
 .explain-props {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+  display: grid;
+  grid-template-columns: fit-content(60%) minmax(0, 1fr);
+  margin: 0;
 }
 
-.explain-props th,
-.explain-props td {
-  text-align: left;
-  vertical-align: top;
+.explain-prop {
+  display: contents;
+}
+
+.explain-props dt,
+.explain-props dd {
+  margin: 0;
   padding: 3px 4px;
   border-bottom: 1px solid var(--grid-line);
-  word-break: break-word;
+  min-width: 0;
 }
 
-.explain-props th {
-  width: 42%;
+.explain-props dt {
+  padding-right: 10px;
   font-weight: 500;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.explain-props td {
+.explain-props dd {
   font-family: ui-monospace, Menlo, monospace;
   font-size: 11px;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 /* Result Grid Column Drag Resizer */
