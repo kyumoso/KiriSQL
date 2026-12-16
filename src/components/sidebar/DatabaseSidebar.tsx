@@ -100,7 +100,7 @@ export function DatabaseSidebar({
       <aside className="left-sidebar" style={{ width }}>
         <div className="tree-search-bar">
           <button className="icon-mini-btn" title="データベースツリーを隠す (F12)" onClick={onHide}>
-            <PanelLeft size={13} />
+            <PanelLeft size={16} />
           </button>
           <span className="tree-search-bar-title">データベース</span>
           <button
@@ -109,7 +109,7 @@ export function DatabaseSidebar({
             disabled={profiles.length === 0}
             onClick={() => void startNewFolder()}
           >
-            <FolderPlus size={13} />
+            <FolderPlus size={17} className="folder-ico" />
           </button>
           <button
             className="icon-mini-btn"
@@ -117,7 +117,7 @@ export function DatabaseSidebar({
             disabled={connectedProfiles.length === 0}
             onClick={onOpenTableSearch}
           >
-            <Search size={13} className="ico-blue" />
+            <Search size={16} className="ico-blue" />
           </button>
         </div>
 
