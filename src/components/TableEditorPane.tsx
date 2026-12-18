@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Code2, Copy, History, RefreshCw, Search, X } from "lucide-react";
 import {
   loadWhereHistory,
@@ -50,6 +50,11 @@ type WhereCandidate = {
   score: number;
 };
 
+const WHERE_HEIGHT_KEY = "kirisql.whereInputHeight";
+const WHERE_MIN_HEIGHT = 22;
+const WHERE_MAX_HEIGHT = 240;
+const WHERE_AUTO_MAX_HEIGHT = 160;
+
 const WHERE_OPERATORS = [
   { label: "AND ", detail: "論理積 (条件追加)", kind: "kw" },
   { label: "OR ", detail: "論理和 (いずれか一致)", kind: "kw" },
@@ -90,7 +95,13 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   const [whereAcIdx, setWhereAcIdx] = useState<number>(0);
   // Ctrl+Space で明示的に開いたときだけ、単語を打っていなくても候補を出す
   const [whereAcForced, setWhereAcForced] = useState<boolean>(false);
-  const whereInputRef = useRef<HTMLInputElement | null>(null);
+  const whereInputRef = useRef<HTMLTextAreaElement | null>(null);
+  // WHERE 欄の高さ。右下をドラッグして伸ばした高さを覚える（中身が増えたら自動で伸びる）
+  const [whereManualHeight, setWhereManualHeight] = useState<number>(() => {
+    const v = Number(localStorage.getItem(WHERE_HEIGHT_KEY));
+    return Number.isFinite(v) && v >= WHERE_MIN_HEIGHT ? Math.min(v, WHERE_MAX_HEIGHT) : WHERE_MIN_HEIGHT;
+  });
+  const whereAppliedHeightRef = useRef<number>(WHERE_MIN_HEIGHT);
   // 取得済みデータの列ごとの値（値の補完に使う。テーブルを切り替えたら捨てる）
   const valueCacheRef = useRef<ValueCache>(new Map());
   const [valueCacheVer, setValueCacheVer] = useState<number>(0);
@@ -148,7 +159,8 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       if (/^ORDER\s+BY\b/i.test(w)) q += ` ${w}`;
       else q += ` WHERE ${w}`;
     }
-    if (lim > 0) q += ` LIMIT ${lim}`;
+    // 複数行・行コメント (-- / #) があっても LIMIT が消えないよう改行してから付ける
+    if (lim > 0) q += `${w && /\n|--|#/.test(w) ? "\n" : " "}LIMIT ${lim}`;
     return q + ";";
   };
 
@@ -238,6 +250,31 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       api.closeTabConnection(profileId, tabKey).catch(() => {});
     };
   }, [profileId, table.schema, table.name]);
+
+  // 中身の行数に合わせて高さを決める（ドラッグで伸ばした高さより低くはしない）
+  useLayoutEffect(() => {
+    const el = whereInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const content = Math.min(el.scrollHeight + 2, WHERE_AUTO_MAX_HEIGHT);
+    const h = Math.min(Math.max(whereManualHeight, content, WHERE_MIN_HEIGHT), WHERE_MAX_HEIGHT);
+    el.style.height = `${h}px`;
+    whereAppliedHeightRef.current = h;
+  }, [whereClause, whereManualHeight, subTab]);
+
+  const rememberWhereResize = () => {
+    const el = whereInputRef.current;
+    if (!el) return;
+    const h = Math.round(el.getBoundingClientRect().height);
+    if (Math.abs(h - whereAppliedHeightRef.current) < 2) return;
+    const next = Math.min(Math.max(h, WHERE_MIN_HEIGHT), WHERE_MAX_HEIGHT);
+    setWhereManualHeight(next);
+    try {
+      localStorage.setItem(WHERE_HEIGHT_KEY, String(next));
+    } catch {
+      /* 保存できなくても動作には影響しない */
+    }
+  };
 
   // Compute WHERE autocomplete candidates from current token
   const whereTokenInfo = useMemo(() => {
@@ -448,7 +485,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       {subTab === "data" && (
         <div className="te-data-body">
           {/* Authentic A5M2 Table Editor Control Bar */}
-          <div className="te-filter-bar">
+          <div className="te-filter-bar te-filter-bar-where">
             <button
               className="icon-mini-btn"
               title="再読込 — 現在のWHEREフィルタ・件数上限で再取得"
@@ -460,9 +497,13 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
 
             <span className="te-where-badge">WHERE</span>
             <div className="te-where-ac-wrap">
-              <input
+              <textarea
                 ref={whereInputRef}
+                className="te-where-input"
+                rows={1}
+                spellCheck={false}
                 value={whereClause}
+                onMouseUp={rememberWhereResize}
                 onChange={(e) => {
                   setWhereClause(e.target.value);
                   setWhereAcOpen(true);
@@ -473,8 +514,10 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                 onBlur={() => {
                   window.setTimeout(closePopup, 140);
                 }}
-                placeholder="条件を入力 (Ctrl+Spaceで候補 · ↓で履歴 · Enterで再読込)"
+                placeholder="条件を入力 (Ctrl+Spaceで候補 · ↓で履歴 · Enterで再読込 · Shift+Enterで改行)"
                 onKeyDown={(e) => {
+                  // 日本語入力の変換確定の Enter では何もしない
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if ((e.ctrlKey && e.code === "Space") || (e.altKey && e.key === "Escape")) {
                     e.preventDefault();
                     setHistoryOpen(false);
@@ -500,7 +543,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                       setWhereAcIdx((idx) => (idx - 1 + n) % n);
                       return;
                     }
-                    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                       e.preventDefault();
                       applyPopupItem(popupItems[whereAcIdx] ?? popupItems[0]);
                       return;
@@ -517,7 +560,8 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                     setWhereAcIdx(0);
                     return;
                   }
-                  if (e.key === "Enter") {
+                  // Shift+Enter は改行。Enter / ⌘Enter / Ctrl+Enter で再読込
+                  if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     closePopup();
                     loadData();

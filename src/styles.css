@@ -7316,3 +7316,33 @@ body.kiri-dragging * {
 .te-where-hist-btn:disabled { opacity: 0.35; cursor: default; }
 .te-where-opt.active .te-ac-tag,
 .te-where-opt:hover .te-ac-tag { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
+
+/* WHERE 絞り込み欄: 複数行（右下ドラッグで高さ変更） */
+.te-filter-bar.te-filter-bar-where {
+  height: auto;
+  min-height: 30px;
+  align-items: flex-start;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.te-filter-bar-where > .te-where-badge { margin-top: 1px; }
+.te-where-ac-wrap { align-items: flex-start; }
+.te-where-ac-wrap textarea.te-where-input {
+  display: block;
+  width: 100%;
+  min-height: 22px;
+  max-height: 240px;
+  padding: 3px 32px 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 14px;
+  resize: vertical;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.te-where-ac-wrap .te-where-clear { top: 3px; right: 14px; }
+.te-where-ac-wrap .te-where-popup { top: calc(100% + 3px); }
