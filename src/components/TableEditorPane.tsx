@@ -1,5 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Copy, RefreshCw, Search, X } from "lucide-react";
+import { Code2, Copy, History, RefreshCw, Search, X } from "lucide-react";
+import {
+  loadWhereHistory,
+  pushWhereHistory,
+  removeWhereHistory,
+  whereHistoryKey,
+} from "../whereHistory";
+import {
+  addRowsToValueCache,
+  detectValueContext,
+  escapeSqlString,
+  valueCandidates,
+  type ValueCache,
+} from "../whereValues";
+import { columnKind } from "../columnTypes";
+import { openQuoteIndex } from "../whereValues";
 import { api } from "../api";
 import { ResultPane } from "./ResultPane";
 import type { BatchStatementItem, DbEngine, IndexMeta, TableMeta, TriggerMeta } from "../types";
@@ -27,6 +42,13 @@ const LIMIT_OPTIONS = [
   { label: "5,000件", value: 5000 },
   { label: "全件", value: 0 },
 ];
+
+type WhereCandidate = {
+  label: string;
+  detail: string;
+  kind: "pk" | "col" | "kw" | "val" | "his";
+  score: number;
+};
 
 const WHERE_OPERATORS = [
   { label: "AND ", detail: "論理積 (条件追加)", kind: "kw" },
@@ -69,6 +91,13 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   // Ctrl+Space で明示的に開いたときだけ、単語を打っていなくても候補を出す
   const [whereAcForced, setWhereAcForced] = useState<boolean>(false);
   const whereInputRef = useRef<HTMLInputElement | null>(null);
+  // 取得済みデータの列ごとの値（値の補完に使う。テーブルを切り替えたら捨てる）
+  const valueCacheRef = useRef<ValueCache>(new Map());
+  const [valueCacheVer, setValueCacheVer] = useState<number>(0);
+  // WHERE 条件の履歴（テーブルごと）
+  const historyKey = whereHistoryKey(profileId, table.schema, table.name);
+  const [whereHistory, setWhereHistory] = useState<string[]>(() => loadWhereHistory(historyKey));
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
 
   const tableRef = useMemo(() => {
     if (table.schema && table.schema !== "main" && table.schema !== activeSchema) {
@@ -180,6 +209,12 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       });
       setBatch(items);
       setTotalMs(res.totalMs);
+      const first = items[0]?.result;
+      if (first && !first.isError) {
+        addRowsToValueCache(valueCacheRef.current, first.columns, first.rows);
+        setValueCacheVer((v) => v + 1);
+        if (w) setWhereHistory(pushWhereHistory(historyKey, w));
+      }
     } catch (e) {
       onToast(`テーブル読込エラー: ${String(e)}`);
     } finally {
@@ -191,6 +226,9 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
     const tabKey = `table-${table.schema}.${table.name}`;
     setWhereClause("");
     setMarkerQuery("");
+    valueCacheRef.current = new Map();
+    setWhereHistory(loadWhereHistory(whereHistoryKey(profileId, table.schema, table.name)));
+    setHistoryOpen(false);
     loadData("", limitVal);
     api
       .fetchTableDdl(profileId, table.schema, table.name)
@@ -213,18 +251,29 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       /[A-Za-z0-9_`"]$/.test(beforeToken) &&
       !/\b(?:AND|OR|WHERE|NOT|BY)\s*$/i.test(beforeToken);
     // カーソルが文字列リテラル ('...') の中にあるか
-    let inQuote = false;
-    for (let i = 0; i < before.length; i++) {
-      const ch = before[i];
-      if (inQuote && ch === "\\") i++;
-      else if (ch === "'") inQuote = !inQuote;
-    }
-    return { pos, token, tokenStart, afterColName, inQuote };
-  }, [whereClause]);
+    const inQuote = openQuoteIndex(before) >= 0;
+    // 「列 = 」「列 IN (」の後ろなら、その列の値を候補に出す
+    const valueCtx = detectValueContext(
+      before,
+      token,
+      tokenStart,
+      table.columns.map((c) => c.name)
+    );
+    return { pos, token, tokenStart, afterColName, inQuote, valueCtx };
+  }, [whereClause, table.columns]);
 
   const whereCandidates = useMemo(() => {
     const q = whereTokenInfo.token.toLowerCase();
-    const items: { label: string; detail: string; kind: "pk" | "col" | "kw"; score: number }[] = [];
+    const items: WhereCandidate[] = [];
+
+    const vc = whereTokenInfo.valueCtx;
+    if (vc) {
+      for (const { value, count } of valueCandidates(valueCacheRef.current, vc.column, vc.partial)) {
+        items.push({ label: value, detail: `取得済み ${count.toLocaleString("ja-JP")}件`, kind: "val", score: 0 });
+      }
+      return items;
+    }
+    if (whereTokenInfo.inQuote) return items;
 
     for (const c of table.columns) {
       const nameLow = c.name.toLowerCase();
@@ -269,7 +318,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
 
     items.sort((a, b) => b.score - a.score);
     return items.slice(0, 24);
-  }, [table.columns, whereTokenInfo]);
+  }, [table.columns, whereTokenInfo, valueCacheVer]);
 
   // 候補を出すのは「単語を打っている途中」か Ctrl+Space で開いたときだけ。
   // 文字列の中・空白や記号の直後・候補と完全一致した単語では閉じるので、
@@ -277,12 +326,66 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   const whereAcVisible = (() => {
     if (!whereAcOpen || whereCandidates.length === 0) return false;
     if (whereAcForced) return true;
-    const { token, inQuote } = whereTokenInfo;
+    const { token, inQuote, valueCtx } = whereTokenInfo;
+    // 値の候補は「列 = 」の直後から出す（打ち終えた値と完全一致したら閉じる）
+    if (valueCtx) return !whereCandidates.some((c) => c.label === valueCtx.partial);
     if (!token || inQuote) return false;
     const low = token.toLowerCase();
     if (whereCandidates.some((c) => c.label.trim().toLowerCase() === low)) return false;
     return true;
   })();
+
+  const popupItems: WhereCandidate[] = historyOpen
+    ? whereHistory.map((h) => ({ label: h, detail: "", kind: "his" as const, score: 0 }))
+    : whereAcVisible
+      ? whereCandidates
+      : [];
+
+  const closePopup = () => {
+    setWhereAcOpen(false);
+    setWhereAcForced(false);
+    setHistoryOpen(false);
+  };
+
+  const applyHistory = (cond: string) => {
+    setWhereClause(cond);
+    closePopup();
+    loadData(cond);
+  };
+
+  const applyValueCandidate = (value: string) => {
+    const vc = whereTokenInfo.valueCtx;
+    if (!vc) return;
+    const input = whereInputRef.current;
+    const pos = input?.selectionStart ?? whereClause.length;
+    let text: string;
+    let end = pos;
+    if (vc.quoted) {
+      text = escapeSqlString(value) + "'";
+      if (whereClause[pos] === "'") end = pos + 1;
+    } else {
+      const col = table.columns.find((c) => c.name === vc.column);
+      const numeric = columnKind(col?.dataType) === "numeric" && /^-?\d+(\.\d+)?$/.test(value);
+      text = numeric ? value : `'${escapeSqlString(value)}'`;
+    }
+    const nextText = whereClause.slice(0, vc.start) + text + whereClause.slice(end);
+    setWhereClause(nextText);
+    closePopup();
+    setWhereAcIdx(0);
+    window.requestAnimationFrame(() => {
+      if (input) {
+        const nextPos = vc.start + text.length;
+        input.focus();
+        input.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
+
+  const applyPopupItem = (cand: WhereCandidate) => {
+    if (cand.kind === "his") applyHistory(cand.label);
+    else if (cand.kind === "val") applyValueCandidate(cand.label);
+    else applyWhereCandidate(cand);
+  };
 
   const applyWhereCandidate = (cand: { label: string }) => {
     const input = whereInputRef.current;
@@ -364,60 +467,59 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                   setWhereClause(e.target.value);
                   setWhereAcOpen(true);
                   setWhereAcForced(false);
+                  setHistoryOpen(false);
                   setWhereAcIdx(0);
                 }}
                 onBlur={() => {
-                  window.setTimeout(() => {
-                    setWhereAcOpen(false);
-                    setWhereAcForced(false);
-                  }, 140);
+                  window.setTimeout(closePopup, 140);
                 }}
-                placeholder="条件を入力 (Ctrl+Spaceで候補 · Enterで再読込)"
+                placeholder="条件を入力 (Ctrl+Spaceで候補 · ↓で履歴 · Enterで再読込)"
                 onKeyDown={(e) => {
                   if ((e.ctrlKey && e.code === "Space") || (e.altKey && e.key === "Escape")) {
                     e.preventDefault();
+                    setHistoryOpen(false);
                     setWhereAcOpen(true);
                     setWhereAcForced(true);
                     setWhereAcIdx(0);
                     return;
                   }
-                  if (whereAcVisible) {
-                    if (e.key === "Tab") {
+                  const n = popupItems.length;
+                  if (n > 0) {
+                    if (e.key === "Tab" && !historyOpen) {
                       e.preventDefault();
-                      setWhereAcIdx((idx) =>
-                        e.shiftKey
-                          ? (idx - 1 + whereCandidates.length) % whereCandidates.length
-                          : (idx + 1) % whereCandidates.length
-                      );
+                      setWhereAcIdx((idx) => (e.shiftKey ? (idx - 1 + n) % n : (idx + 1) % n));
                       return;
                     }
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      setWhereAcIdx((idx) => (idx + 1) % whereCandidates.length);
+                      setWhereAcIdx((idx) => (idx + 1) % n);
                       return;
                     }
                     if (e.key === "ArrowUp") {
                       e.preventDefault();
-                      setWhereAcIdx(
-                        (idx) => (idx - 1 + whereCandidates.length) % whereCandidates.length
-                      );
+                      setWhereAcIdx((idx) => (idx - 1 + n) % n);
                       return;
                     }
                     if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
                       e.preventDefault();
-                      applyWhereCandidate(whereCandidates[whereAcIdx] ?? whereCandidates[0]);
+                      applyPopupItem(popupItems[whereAcIdx] ?? popupItems[0]);
                       return;
                     }
                     if (e.key === "Escape") {
                       e.preventDefault();
-                      setWhereAcOpen(false);
-                      setWhereAcForced(false);
+                      closePopup();
                       return;
                     }
+                  } else if (e.key === "ArrowDown" && !whereClause.trim() && whereHistory.length > 0) {
+                    // 空欄で ↓ → 履歴を開く
+                    e.preventDefault();
+                    setHistoryOpen(true);
+                    setWhereAcIdx(0);
+                    return;
                   }
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    setWhereAcOpen(false);
+                    closePopup();
                     loadData();
                   }
                 }}
@@ -429,38 +531,80 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                   title="WHERE条件をクリア"
                   onClick={() => {
                     setWhereClause("");
-                    setWhereAcOpen(false);
-                    setWhereAcForced(false);
+                    closePopup();
                     loadData("", limitVal);
                   }}
                 >
                   <X size={12} />
                 </button>
               )}
-              {whereAcVisible && (
+              {popupItems.length > 0 && (
                 <div className="te-where-popup">
-                  {whereCandidates.map((cand, idx) => (
+                  {historyOpen && <div className="te-where-popup-head">このテーブルのWHERE履歴</div>}
+                  {popupItems.map((cand, idx) => (
                     <button
                       key={`${cand.kind}:${cand.label}`}
                       type="button"
                       className={`te-where-opt ${idx === whereAcIdx ? "active" : ""}`}
+                      title={cand.kind === "his" ? cand.label : undefined}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        applyWhereCandidate(cand);
+                        applyPopupItem(cand);
                       }}
                     >
                       <span className="te-where-opt-left">
                         <span className={`te-ac-tag tag-${cand.kind}`}>
-                          {cand.kind === "pk" ? "PK" : cand.kind === "col" ? "COL" : "SQL"}
+                          {cand.kind === "pk"
+                            ? "PK"
+                            : cand.kind === "col"
+                              ? "COL"
+                              : cand.kind === "val"
+                                ? "値"
+                                : cand.kind === "his"
+                                  ? "履歴"
+                                  : "SQL"}
                         </span>
                         <span className="te-where-opt-label">{cand.label}</span>
                       </span>
-                      <span className="te-where-opt-detail">{cand.detail}</span>
+                      {cand.kind === "his" ? (
+                        <span
+                          className="te-where-opt-del"
+                          title="履歴から削除"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const next = removeWhereHistory(historyKey, cand.label);
+                            setWhereHistory(next);
+                            if (next.length === 0) setHistoryOpen(false);
+                            setWhereAcIdx((i) => Math.min(i, Math.max(0, next.length - 1)));
+                          }}
+                        >
+                          <X size={11} />
+                        </span>
+                      ) : (
+                        <span className="te-where-opt-detail">{cand.detail}</span>
+                      )}
                     </button>
                   ))}
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              className={`icon-mini-btn te-where-hist-btn ${historyOpen ? "active" : ""}`}
+              title={whereHistory.length ? "WHERE条件の履歴（このテーブル）" : "WHERE条件の履歴はまだありません"}
+              disabled={whereHistory.length === 0}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setWhereAcOpen(false);
+                setWhereAcForced(false);
+                setHistoryOpen((o) => !o);
+                setWhereAcIdx(0);
+                whereInputRef.current?.focus();
+              }}
+            >
+              <History size={14} className="ico-slate" />
+            </button>
 
             <select
               className="te-limit-select"
