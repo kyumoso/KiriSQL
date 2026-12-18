@@ -66,6 +66,8 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   // WHERE clause autocomplete state
   const [whereAcOpen, setWhereAcOpen] = useState<boolean>(false);
   const [whereAcIdx, setWhereAcIdx] = useState<number>(0);
+  // Ctrl+Space で明示的に開いたときだけ、単語を打っていなくても候補を出す
+  const [whereAcForced, setWhereAcForced] = useState<boolean>(false);
   const whereInputRef = useRef<HTMLInputElement | null>(null);
 
   const tableRef = useMemo(() => {
@@ -210,7 +212,14 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
     const afterColName =
       /[A-Za-z0-9_`"]$/.test(beforeToken) &&
       !/\b(?:AND|OR|WHERE|NOT|BY)\s*$/i.test(beforeToken);
-    return { pos, token, tokenStart, afterColName };
+    // カーソルが文字列リテラル ('...') の中にあるか
+    let inQuote = false;
+    for (let i = 0; i < before.length; i++) {
+      const ch = before[i];
+      if (inQuote && ch === "\\") i++;
+      else if (ch === "'") inQuote = !inQuote;
+    }
+    return { pos, token, tokenStart, afterColName, inQuote };
   }, [whereClause]);
 
   const whereCandidates = useMemo(() => {
@@ -262,6 +271,19 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
     return items.slice(0, 24);
   }, [table.columns, whereTokenInfo]);
 
+  // 候補を出すのは「単語を打っている途中」か Ctrl+Space で開いたときだけ。
+  // 文字列の中・空白や記号の直後・候補と完全一致した単語では閉じるので、
+  // 条件を書き終えて Enter を押せばそのまま再読込される。
+  const whereAcVisible = (() => {
+    if (!whereAcOpen || whereCandidates.length === 0) return false;
+    if (whereAcForced) return true;
+    const { token, inQuote } = whereTokenInfo;
+    if (!token || inQuote) return false;
+    const low = token.toLowerCase();
+    if (whereCandidates.some((c) => c.label.trim().toLowerCase() === low)) return false;
+    return true;
+  })();
+
   const applyWhereCandidate = (cand: { label: string }) => {
     const input = whereInputRef.current;
     const pos = input?.selectionStart ?? whereClause.length;
@@ -273,6 +295,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
       whereClause.slice(0, start) + cand.label + whereClause.slice(pos);
     setWhereClause(nextText);
     setWhereAcOpen(false);
+    setWhereAcForced(false);
     setWhereAcIdx(0);
     window.requestAnimationFrame(() => {
       if (input) {
@@ -340,20 +363,25 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                 onChange={(e) => {
                   setWhereClause(e.target.value);
                   setWhereAcOpen(true);
+                  setWhereAcForced(false);
                   setWhereAcIdx(0);
                 }}
-                onFocus={() => setWhereAcOpen(true)}
                 onBlur={() => {
-                  window.setTimeout(() => setWhereAcOpen(false), 140);
+                  window.setTimeout(() => {
+                    setWhereAcOpen(false);
+                    setWhereAcForced(false);
+                  }, 140);
                 }}
-                placeholder="条件を入力 (Ctrl+Spaceでカラム補完 · Enterで再読込)"
+                placeholder="条件を入力 (Ctrl+Spaceで候補 · Enterで再読込)"
                 onKeyDown={(e) => {
                   if ((e.ctrlKey && e.code === "Space") || (e.altKey && e.key === "Escape")) {
                     e.preventDefault();
                     setWhereAcOpen(true);
+                    setWhereAcForced(true);
+                    setWhereAcIdx(0);
                     return;
                   }
-                  if (whereAcOpen && whereCandidates.length > 0) {
+                  if (whereAcVisible) {
                     if (e.key === "Tab") {
                       e.preventDefault();
                       setWhereAcIdx((idx) =>
@@ -383,6 +411,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                     if (e.key === "Escape") {
                       e.preventDefault();
                       setWhereAcOpen(false);
+                      setWhereAcForced(false);
                       return;
                     }
                   }
@@ -401,13 +430,14 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
                   onClick={() => {
                     setWhereClause("");
                     setWhereAcOpen(false);
+                    setWhereAcForced(false);
                     loadData("", limitVal);
                   }}
                 >
                   <X size={12} />
                 </button>
               )}
-              {whereAcOpen && whereCandidates.length > 0 && (
+              {whereAcVisible && (
                 <div className="te-where-popup">
                   {whereCandidates.map((cand, idx) => (
                     <button
