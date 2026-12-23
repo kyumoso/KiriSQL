@@ -801,6 +801,22 @@ interface SqlEditorPaneProps {
 
 const NO_SNIPPETS: SqlSnippet[] = [];
 
+/**
+ * 補完候補・ツールチップの置き場所。
+ * CodeMirror が作る入れ物にはエディタのテーマ（height: 100%）も当たるため、body 直下に置くと
+ * ページの高さが2画面分になり、画面全体が上へずれることがある。高さ 0 の要素の中に入れて防ぐ。
+ */
+function getTooltipHost(): HTMLElement {
+  const id = "cm-tooltip-host";
+  let host = document.getElementById(id);
+  if (!host) {
+    host = document.createElement("div");
+    host.id = id;
+    document.body.appendChild(host);
+  }
+  return host;
+}
+
 export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
   value,
   engine,
@@ -917,7 +933,7 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
         highlightActiveLine(),
         drawSelection(),
         history(),
-        tooltips({ parent: document.body }),
+        tooltips({ parent: getTooltipHost() }),
         sql({ dialect, upperCaseKeywords: true }),
         autocompletion({
           activateOnTyping: true,
