@@ -44,10 +44,22 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  /* hidden だけだとフォーカス移動などでスクロールされ、画面全体がずれることがある */
+  overflow: clip;
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif;
   font-size: 12px;
   color: var(--text-primary);
   background: var(--bg-chrome);
+}
+
+/* エディタの補完候補などの置き場所（ページの高さに影響させない） */
+#cm-tooltip-host {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 1500;
 }
 
 .app-shell {
