@@ -808,7 +808,7 @@ const Workspace: React.FC = () => {
         <SqlSafetyModal
           profile={activeProfile}
           reasons={exec.pendingSafety.assessment.reasons}
-          sql={exec.pendingSafety.resolvedSql}
+          statements={exec.pendingSafety.targets}
           onCancel={exec.cancelSafety}
           onConfirm={exec.confirmSafety}
         />

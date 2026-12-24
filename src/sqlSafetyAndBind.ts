@@ -209,14 +209,22 @@ function splitCleanedStatements(cleaned: string): string[] {
   return out;
 }
 
-/** Assess whether SQL contains dangerous DDL/DML requiring confirmation on prod/staging/any DB. */
+/**
+ * Assess whether SQL contains dangerous DDL/DML requiring confirmation on prod/staging/any DB.
+ * `targets` は実際に実行される文の一覧（api.resolveSqlTargets の結果）。
+ * `resplit` は 1 要素に複数の文が入りうるとき（プロシージャモードなど）に true にする。
+ */
 export function assessSqlSafety(
-  sql: string,
+  targets: string[],
   env: EnvTag,
-  engine: DbEngine = "mysql"
+  engine: DbEngine,
+  resplit: boolean
 ): SqlSafetyAssessment {
-  const cleaned = stripLiteralsAndComments(sql, engine);
-  const stmts = splitCleanedStatements(cleaned);
+  // PostgreSQL の $$ ... $$ 本体は中の文も見たいので、分割済みでも `;` で分け直す
+  const stmts = targets.flatMap((t) => {
+    const cleaned = stripLiteralsAndComments(t, engine);
+    return resplit || engine === "postgresql" ? splitCleanedStatements(cleaned) : [cleaned];
+  });
   const reasons: string[] = [];
   let hasHigh = false;
   let hasWrite = false;

@@ -229,6 +229,21 @@ async fn execute_sql_batch(
     .await
 }
 
+/// 実行前の確認ダイアログ用に、これから実行される文だけを返す（実行はしない）
+#[tauri::command]
+fn resolve_sql_targets(
+    engine: models::DbEngine,
+    full_text: String,
+    selected_start: Option<usize>,
+    selected_end: Option<usize>,
+    mode: String,
+) -> Vec<String> {
+    db::resolve_target_spans(&full_text, selected_start, selected_end, &mode, &engine)
+        .into_iter()
+        .map(|s| s.statement)
+        .collect()
+}
+
 #[tauri::command]
 fn list_sql_files_in_dir(dir_path: String) -> Result<Vec<SqlFileEntry>, String> {
     let read_dir = fs::read_dir(&dir_path)
@@ -935,6 +950,7 @@ pub fn run() {
             set_read_only,
             fetch_table_ddl,
             execute_sql_batch,
+            resolve_sql_targets,
             list_sql_files_in_dir,
             stat_sql_files,
             execute_sql_files_batch,

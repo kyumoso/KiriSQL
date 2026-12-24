@@ -56,6 +56,8 @@ interface PendingBind {
 
 interface PendingSafety {
   assessment: SqlSafetyAssessment;
+  /** 確認ダイアログに出す、実際に実行される文 */
+  targets: string[];
   resolvedSql: string;
   selStart: number;
   selEnd: number | null;
@@ -246,26 +248,39 @@ export function useSqlExecution({
 
   /** 本番接続などで危険なSQLなら確認ダイアログを出し、問題なければそのまま実行する */
   const checkSafetyThenExecute = useCallback(
-    (resolvedSql: string, selStart: number, selEnd: number | null, sessionOverride?: SchemaSnapshot) => {
+    async (resolvedSql: string, selStart: number, selEnd: number | null, sessionOverride?: SchemaSnapshot) => {
       if (!activeProfile) return;
       const sess = sessionOverride ?? activeSession;
       if (!sess) return;
       if (!sess.isReadOnly) {
-        const targetSlice =
-          selEnd !== null && selEnd > selStart ? resolvedSql.slice(selStart, selEnd) : resolvedSql;
+        let targets: string[];
+        try {
+          // 実行時と同じ引数で、実際に流れる文だけを取り出す
+          targets = await api.resolveSqlTargets({
+            engine: activeProfile.engine,
+            fullText: normalizeSqlDelimiter(resolvedSql, sqlDelimiter),
+            selectedStart: selStart,
+            selectedEnd: selEnd,
+            mode: execMode,
+          });
+        } catch (e) {
+          setStatus(`実行対象のSQLを確認できなかったため、実行を中止しました: ${String(e)}`);
+          return;
+        }
         const assessment = assessSqlSafety(
-          normalizeSqlDelimiter(targetSlice, sqlDelimiter),
+          targets,
           activeProfile.environment,
-          activeProfile.engine
+          activeProfile.engine,
+          execMode === "procedure"
         );
         if (assessment.requiresConfirm) {
-          setPendingSafety({ assessment, resolvedSql, selStart, selEnd });
+          setPendingSafety({ assessment, targets, resolvedSql, selStart, selEnd });
           return;
         }
       }
       executeResolvedBatch(resolvedSql, selStart, selEnd, sess);
     },
-    [activeProfile, activeSession, sqlDelimiter, executeResolvedBatch]
+    [activeProfile, activeSession, execMode, sqlDelimiter, executeResolvedBatch, setStatus]
   );
 
   /** 実行ボタン / ⌘Return / F5 */

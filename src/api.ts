@@ -81,6 +81,14 @@ export const api = {
       ...params,
       maxRows: params.maxRows ?? getResultRowLimit(),
     }),
+  /** 選択範囲・キャレット位置・実行モードから決まる「これから実行される文」だけを返す（実行はしない） */
+  resolveSqlTargets: (params: {
+    engine: import("./types").DbEngine;
+    fullText: string;
+    selectedStart: number | null;
+    selectedEnd: number | null;
+    mode: "caret" | "from_caret" | "all" | "procedure";
+  }) => invoke<string[]>("resolve_sql_targets", params),
   listSqlFilesInDir: (dirPath: string) =>
     invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),
   statSqlFiles: (paths: string[]) =>
