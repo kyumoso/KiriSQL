@@ -91,14 +91,17 @@ function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): stri
   return chars.join("");
 }
 
-/** Normalize standalone `/` or `GO` delimiter lines into `;` outside strings & comments. */
+/**
+ * Normalize standalone `/` or `GO` delimiter lines into `;` outside strings & comments.
+ * キャレットや選択範囲の位置がずれないよう、文字数は変えない（`GO` は `;` + 空白にする）。
+ */
 export function normalizeSqlDelimiter(sql: string, delimiter: SqlDelimiter): string {
   if (delimiter === ";") return sql;
   const lines = sql.split("\n");
   const out = lines.map((line) => {
     const trimmed = line.trim();
-    if (delimiter === "/" && trimmed === "/") return ";";
-    if (delimiter === "GO" && /^GO$/i.test(trimmed)) return ";";
+    if (delimiter === "/" && trimmed === "/") return line.replace("/", ";");
+    if (delimiter === "GO" && /^GO$/i.test(trimmed)) return line.replace(/GO/i, "; ");
     return line;
   });
   return out.join("\n");
@@ -144,12 +147,18 @@ export function extractBindParameters(sql: string, engine: DbEngine = "mysql"): 
   return found;
 }
 
+export interface BindSubstitution {
+  sql: string;
+  /** 置き換え前の位置（キャレットなど）を、置き換え後の SQL での位置に直す */
+  mapOffset: (offset: number) => number;
+}
+
 /** Substitute bind variables safely outside string literals & comments. */
 export function substituteBindParameters(
   sql: string,
   values: Record<string, BindInputValue>,
   engine: DbEngine
-): string {
+): BindSubstitution {
   const cleaned = stripLiteralsAndComments(sql, engine);
   const re =
     engine === "mysql"
@@ -173,13 +182,22 @@ export function substituteBindParameters(
     }
     replacements.push({ start, end, text: formatted });
   }
-  if (replacements.length === 0) return sql;
   let out = sql;
   for (let i = replacements.length - 1; i >= 0; i--) {
     const r = replacements[i];
     out = out.slice(0, r.start) + r.text + out.slice(r.end);
   }
-  return out;
+  const mapOffset = (offset: number) => {
+    let shift = 0;
+    for (const r of replacements) {
+      if (offset <= r.start) break;
+      // 変数名の途中にあった位置は、置き換えた値の先頭に寄せる
+      if (offset < r.end) return r.start + shift;
+      shift += r.text.length - (r.end - r.start);
+    }
+    return offset + shift;
+  };
+  return { sql: out, mapOffset };
 }
 
 /** Split cleaned SQL respecting `DELIMITER <tok>` directives. */
@@ -209,14 +227,22 @@ function splitCleanedStatements(cleaned: string): string[] {
   return out;
 }
 
-/** Assess whether SQL contains dangerous DDL/DML requiring confirmation on prod/staging/any DB. */
+/**
+ * Assess whether SQL contains dangerous DDL/DML requiring confirmation on prod/staging/any DB.
+ * `targets` は実際に実行される文の一覧（api.resolveSqlTargets の結果）。
+ * `resplit` は 1 要素に複数の文が入りうるとき（プロシージャモードなど）に true にする。
+ */
 export function assessSqlSafety(
-  sql: string,
+  targets: string[],
   env: EnvTag,
-  engine: DbEngine = "mysql"
+  engine: DbEngine,
+  resplit: boolean
 ): SqlSafetyAssessment {
-  const cleaned = stripLiteralsAndComments(sql, engine);
-  const stmts = splitCleanedStatements(cleaned);
+  // PostgreSQL の $$ ... $$ 本体は中の文も見たいので、分割済みでも `;` で分け直す
+  const stmts = targets.flatMap((t) => {
+    const cleaned = stripLiteralsAndComments(t, engine);
+    return resplit || engine === "postgresql" ? splitCleanedStatements(cleaned) : [cleaned];
+  });
   const reasons: string[] = [];
   let hasHigh = false;
   let hasWrite = false;

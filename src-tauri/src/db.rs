@@ -2550,32 +2550,7 @@ pub async fn execute_sql_batch(
         )
     };
 
-    let chars: Vec<char> = full_text.chars().collect();
-    let spans: Vec<StatementSpan> = if let (Some(s), Some(e)) = (selected_start, selected_end) {
-        if e > s && e <= chars.len() {
-            let sel_str: String = chars[s..e].iter().collect();
-            if mode == "procedure" {
-                vec![StatementSpan {
-                    statement: sel_str.trim().to_string(),
-                    start_char: s,
-                    end_char: e,
-                }]
-            } else {
-                split_statements_with_spans_for_engine(&sel_str, &engine)
-                    .into_iter()
-                    .map(|sp| StatementSpan {
-                        statement: sp.statement,
-                        start_char: s + sp.start_char,
-                        end_char: s + sp.end_char,
-                    })
-                    .collect()
-            }
-        } else {
-            resolve_spans_for_mode(full_text, selected_start.unwrap_or(0), mode, &engine)
-        }
-    } else {
-        resolve_spans_for_mode(full_text, selected_start.unwrap_or(0), mode, &engine)
-    };
+    let spans = resolve_target_spans(full_text, selected_start, selected_end, mode, &engine);
 
     if spans.is_empty() {
         return Err("実行対象のSQL文がありません。".to_string());
@@ -3278,6 +3253,40 @@ pub async fn execute_sql_files_batch(
         auto_rolled_back,
         aborted,
     })
+}
+
+/// 選択範囲・キャレット位置・実行モードから、実際に実行する文を決める。
+/// 実行（execute_sql_batch）と実行前の確認ダイアログ（resolve_sql_targets）の両方がこれを使い、
+/// 「確認した SQL」と「流れる SQL」が食い違わないようにする。
+pub fn resolve_target_spans(
+    full_text: &str,
+    selected_start: Option<usize>,
+    selected_end: Option<usize>,
+    mode: &str,
+    engine: &DbEngine,
+) -> Vec<StatementSpan> {
+    if let (Some(s), Some(e)) = (selected_start, selected_end) {
+        let chars: Vec<char> = full_text.chars().collect();
+        if e > s && e <= chars.len() {
+            let sel_str: String = chars[s..e].iter().collect();
+            if mode == "procedure" {
+                return vec![StatementSpan {
+                    statement: sel_str.trim().to_string(),
+                    start_char: s,
+                    end_char: e,
+                }];
+            }
+            return split_statements_with_spans_for_engine(&sel_str, engine)
+                .into_iter()
+                .map(|sp| StatementSpan {
+                    statement: sp.statement,
+                    start_char: s + sp.start_char,
+                    end_char: s + sp.end_char,
+                })
+                .collect();
+        }
+    }
+    resolve_spans_for_mode(full_text, selected_start.unwrap_or(0), mode, engine)
 }
 
 fn resolve_spans_for_mode(
@@ -4255,5 +4264,44 @@ mod explain_json_tests {
         assert!(first_cell_json(&mk("{\"query_block\":{}}")).is_some());
         assert!(first_cell_json(&mk("-> Table scan on t")).is_none());
         assert!(json_explain_sql(&DbEngine::Sqlite, "SELECT 1").is_none());
+    }
+}
+
+#[cfg(test)]
+mod target_spans_tests {
+    use super::*;
+
+    const SQL: &str = "SELECT '顧客' FROM a;\nUPDATE b SET x = 1 WHERE id = 1;\nDELETE FROM c;\n";
+
+    fn targets(start: Option<usize>, end: Option<usize>, mode: &str) -> Vec<String> {
+        resolve_target_spans(SQL, start, end, mode, &DbEngine::Mysql)
+            .into_iter()
+            .map(|s| s.statement)
+            .collect()
+    }
+
+    fn char_pos(needle: &str) -> usize {
+        SQL[..SQL.find(needle).unwrap()].chars().count()
+    }
+
+    #[test]
+    fn caret_mode_targets_only_the_statement_under_the_caret() {
+        let caret = Some(char_pos("b SET"));
+        assert_eq!(targets(caret, None, "caret"), ["UPDATE b SET x = 1 WHERE id = 1"]);
+        assert_eq!(
+            targets(caret, None, "from_caret"),
+            ["UPDATE b SET x = 1 WHERE id = 1", "DELETE FROM c"]
+        );
+        assert_eq!(targets(caret, None, "all").len(), 3);
+        assert_eq!(targets(caret, None, "procedure"), [SQL.trim()]);
+    }
+
+    #[test]
+    fn selection_wins_over_mode() {
+        let (s, e) = (Some(char_pos("DELETE")), Some(char_pos("DELETE") + "DELETE FROM c;".len()));
+        for mode in ["caret", "from_caret", "all"] {
+            assert_eq!(targets(s, e, mode), ["DELETE FROM c"], "{mode}");
+        }
+        assert_eq!(targets(s, e, "procedure"), ["DELETE FROM c;"]);
     }
 }

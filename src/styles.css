@@ -4292,6 +4292,11 @@ textarea {
   line-height: 1.5;
 }
 
+.safety-sql-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .safety-sql-preview {
   margin: 0;
   padding: 10px;

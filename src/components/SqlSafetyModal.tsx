@@ -6,7 +6,8 @@ import { ProfileBadge } from "./ProfileBadge";
 interface SqlSafetyModalProps {
   profile: ConnectionProfile;
   reasons: string[];
-  sql: string;
+  /** 実際に実行される文（エディタの全文ではない） */
+  statements: string[];
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -15,7 +16,7 @@ interface SqlSafetyModalProps {
 export const SqlSafetyModal: React.FC<SqlSafetyModalProps> = ({
   profile,
   reasons,
-  sql,
+  statements,
   onCancel,
   onConfirm,
 }) => (
@@ -37,7 +38,10 @@ export const SqlSafetyModal: React.FC<SqlSafetyModalProps> = ({
             <div key={i}>・{r}</div>
           ))}
         </div>
-        <pre className="safety-sql-preview">{sql}</pre>
+        <div className="safety-sql-label">実行されるSQL（{statements.length.toLocaleString()} 文）</div>
+        <pre className="safety-sql-preview">
+          {statements.map((s) => (s.endsWith(";") ? s : `${s};`)).join("\n\n")}
+        </pre>
       </div>
       <div className="modal-footer">
         <button className="btn-secondary" onClick={onCancel}>

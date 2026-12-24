@@ -20,6 +20,15 @@ import type {
   XlsxSheetInput,
 } from "./types";
 
+/**
+ * エディタの位置は UTF-16 単位、バックエンドは文字（コードポイント）単位なので変換する。
+ * 変換しないと、絵文字などがあると後ろの位置がずれて別の文が実行対象になる。
+ */
+function toBackendSelection(p: { fullText: string; selectedStart: number | null; selectedEnd: number | null }) {
+  const conv = (n: number | null) => (n === null ? null : Array.from(p.fullText.slice(0, n)).length);
+  return { selectedStart: conv(p.selectedStart), selectedEnd: conv(p.selectedEnd) };
+}
+
 export const api = {
   loadProfiles: () => invoke<ConnectionProfile[]>("load_profiles"),
   importLegacyProfiles: () => invoke<ConnectionProfile[]>("import_legacy_profiles"),
@@ -79,8 +88,17 @@ export const api = {
     // 取得上限は省略時はアプリ共通の設定（メニュー / 打ち切りバナーから変更）を渡す
     invoke<BatchExecutionResponse>("execute_sql_batch", {
       ...params,
+      ...toBackendSelection(params),
       maxRows: params.maxRows ?? getResultRowLimit(),
     }),
+  /** 選択範囲・キャレット位置・実行モードから決まる「これから実行される文」だけを返す（実行はしない） */
+  resolveSqlTargets: (params: {
+    engine: import("./types").DbEngine;
+    fullText: string;
+    selectedStart: number | null;
+    selectedEnd: number | null;
+    mode: "caret" | "from_caret" | "all" | "procedure";
+  }) => invoke<string[]>("resolve_sql_targets", { ...params, ...toBackendSelection(params) }),
   listSqlFilesInDir: (dirPath: string) =>
     invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),
   statSqlFiles: (paths: string[]) =>

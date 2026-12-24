@@ -56,6 +56,8 @@ interface PendingBind {
 
 interface PendingSafety {
   assessment: SqlSafetyAssessment;
+  /** 確認ダイアログに出す、実際に実行される文 */
+  targets: string[];
   resolvedSql: string;
   selStart: number;
   selEnd: number | null;
@@ -246,26 +248,39 @@ export function useSqlExecution({
 
   /** 本番接続などで危険なSQLなら確認ダイアログを出し、問題なければそのまま実行する */
   const checkSafetyThenExecute = useCallback(
-    (resolvedSql: string, selStart: number, selEnd: number | null, sessionOverride?: SchemaSnapshot) => {
+    async (resolvedSql: string, selStart: number, selEnd: number | null, sessionOverride?: SchemaSnapshot) => {
       if (!activeProfile) return;
       const sess = sessionOverride ?? activeSession;
       if (!sess) return;
       if (!sess.isReadOnly) {
-        const targetSlice =
-          selEnd !== null && selEnd > selStart ? resolvedSql.slice(selStart, selEnd) : resolvedSql;
+        let targets: string[];
+        try {
+          // 実行時と同じ引数で、実際に流れる文だけを取り出す
+          targets = await api.resolveSqlTargets({
+            engine: activeProfile.engine,
+            fullText: normalizeSqlDelimiter(resolvedSql, sqlDelimiter),
+            selectedStart: selStart,
+            selectedEnd: selEnd,
+            mode: execMode,
+          });
+        } catch (e) {
+          setStatus(`実行対象のSQLを確認できなかったため、実行を中止しました: ${String(e)}`);
+          return;
+        }
         const assessment = assessSqlSafety(
-          normalizeSqlDelimiter(targetSlice, sqlDelimiter),
+          targets,
           activeProfile.environment,
-          activeProfile.engine
+          activeProfile.engine,
+          execMode === "procedure"
         );
         if (assessment.requiresConfirm) {
-          setPendingSafety({ assessment, resolvedSql, selStart, selEnd });
+          setPendingSafety({ assessment, targets, resolvedSql, selStart, selEnd });
           return;
         }
       }
       executeResolvedBatch(resolvedSql, selStart, selEnd, sess);
     },
-    [activeProfile, activeSession, sqlDelimiter, executeResolvedBatch]
+    [activeProfile, activeSession, execMode, sqlDelimiter, executeResolvedBatch, setStatus]
   );
 
   /** 実行ボタン / ⌘Return / F5 */
@@ -286,7 +301,8 @@ export function useSqlExecution({
     }
     const sel = editorRef.current?.getSelection() ?? { start: 0, end: 0 };
     const selEnd = sel.end > sel.start ? sel.end : null;
-    const fullText = activeTab.sql;
+    // 選択位置はエディタ内の文書が基準。CRLF のファイルを開いた直後の activeTab.sql は改行が 2 文字で位置がずれる
+    const fullText = editorRef.current?.getText() ?? activeTab.sql;
     const targetSlice = selEnd !== null ? fullText.slice(sel.start, selEnd) : fullText;
     const bindParams = extractBindParameters(targetSlice, activeProfile.engine);
     if (bindParams.length > 0) {
@@ -319,16 +335,20 @@ export function useSqlExecution({
     const eng = activeProfile?.engine ?? "mysql";
     const { rawSql, selStart, selEnd } = pendingBind;
     let resolved: string;
+    let nextSelStart = selStart;
     let nextSelEnd: number | null = selEnd;
     if (selEnd !== null && selEnd > selStart) {
-      const subSlice = substituteBindParameters(rawSql.slice(selStart, selEnd), values, eng);
+      const subSlice = substituteBindParameters(rawSql.slice(selStart, selEnd), values, eng).sql;
       resolved = rawSql.slice(0, selStart) + subSlice + rawSql.slice(selEnd);
       nextSelEnd = selStart + subSlice.length;
     } else {
-      resolved = substituteBindParameters(rawSql, values, eng);
+      const sub = substituteBindParameters(rawSql, values, eng);
+      resolved = sub.sql;
+      // 値の長さの分だけキャレット位置も動かさないと、別の文が実行対象になる
+      nextSelStart = sub.mapOffset(selStart);
     }
     setPendingBind(null);
-    checkSafetyThenExecute(resolved, selStart, nextSelEnd);
+    checkSafetyThenExecute(resolved, nextSelStart, nextSelEnd);
   };
 
   /** 危険SQLの確認ダイアログで「確認して実行」が押されたとき */
