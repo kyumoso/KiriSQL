@@ -17,7 +17,7 @@ export interface SqlSafetyAssessment {
  * Strip SQL string literals, quoted identifiers, and comments (replacing with spaces
  * while keeping exact UTF-16 string length / index alignment).
  */
-function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
+export function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
   const chars = sql.split("");
   let i = 0;
   const n = chars.length;
@@ -230,13 +230,15 @@ function splitCleanedStatements(cleaned: string): string[] {
 /**
  * Assess whether SQL contains dangerous DDL/DML requiring confirmation on prod/staging/any DB.
  * `targets` は実際に実行される文の一覧（api.resolveSqlTargets の結果）。
+ * `confirmDmlEverywhere` は、本番以外でも UPDATE / DELETE の前に確認する設定。
  * `resplit` は 1 要素に複数の文が入りうるとき（プロシージャモードなど）に true にする。
  */
 export function assessSqlSafety(
   targets: string[],
   env: EnvTag,
   engine: DbEngine,
-  resplit: boolean
+  resplit: boolean,
+  confirmDmlEverywhere = false
 ): SqlSafetyAssessment {
   // PostgreSQL の $$ ... $$ 本体は中の文も見たいので、分割済みでも `;` で分け直す
   const stmts = targets.flatMap((t) => {
@@ -246,6 +248,7 @@ export function assessSqlSafety(
   const reasons: string[] = [];
   let hasHigh = false;
   let hasWrite = false;
+  let hasDml = false;
 
   for (const s of stmts) {
     if (/\bDROP\s+(?:TABLE|DATABASE|SCHEMA|VIEW|INDEX|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)\b/i.test(s)) {
@@ -266,6 +269,7 @@ export function assessSqlSafety(
     }
     if (/^\s*WITH\b/i.test(s) && /\b(?:DELETE|UPDATE|INSERT|MERGE|REPLACE)\b/i.test(s)) {
       hasWrite = true;
+      if (/\b(?:DELETE|UPDATE)\b/i.test(s)) hasDml = true;
       if (/\b(?:DELETE|UPDATE)\b/i.test(s) && !/\bWHERE\b/i.test(s)) {
         reasons.push("WHERE 句なしの書き込み CTE (WITH ... DELETE/UPDATE) が含まれています");
         hasHigh = true;
@@ -276,6 +280,7 @@ export function assessSqlSafety(
       hasWrite = true;
       if (env === "prod") hasHigh = true;
     }
+    if (/^\s*(?:UPDATE|DELETE)\b/i.test(s)) hasDml = true;
     if (/^\s*(?:INSERT|UPDATE|DELETE|ALTER|CREATE|REPLACE|MERGE)\b/i.test(s)) {
       hasWrite = true;
     }
@@ -289,6 +294,13 @@ export function assessSqlSafety(
     return {
       requiresConfirm: true,
       reasons: ["本番環境 (prod) に対してデータ更新・定義変更 SQL を実行しようとしています"],
+      severity: "medium",
+    };
+  }
+  if (confirmDmlEverywhere && hasDml) {
+    return {
+      requiresConfirm: true,
+      reasons: ["UPDATE / DELETE を実行します。対象の行を確認してください"],
       severity: "medium",
     };
   }

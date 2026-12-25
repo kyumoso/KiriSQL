@@ -176,6 +176,7 @@ const Workspace: React.FC = () => {
     patchTab: tabs.patchTab,
     updateActiveTab,
     editorRef,
+    confirmDmlEverywhere: appSettings.execution.confirmDmlEverywhere,
   });
 
   // ---- タブ操作 ----
@@ -383,6 +384,8 @@ const Workspace: React.FC = () => {
             onOpenTableSearch={openTableSearch}
             onOpenConnections={() => modals.openModal("connections")}
             onInsertColumn={(name) => editorRef.current?.insertAtCursor(name)}
+            editorRef={editorRef}
+            onToast={setStatus}
             onConnect={connectAndBind}
             onUseProfile={(pid) => updateActiveTab({ boundProfileId: pid })}
             onOpenTableEditor={openTableEditor}
@@ -749,7 +752,14 @@ const Workspace: React.FC = () => {
         <HistoryModal
           items={historyItems}
           onClose={() => modals.closeModal("history")}
+          profiles={profiles}
+          activeProfileId={activeProfile?.id ?? null}
           onOpenSql={(sql) => openSqlTab(sql)}
+          onInsertSql={(sql) => {
+            if (activeTab.kind === "sql" && editorRef.current) editorRef.current.insertAtCursor(sql);
+            else openSqlTab(sql);
+          }}
+          onToast={setStatus}
         />
       )}
 
@@ -809,6 +819,7 @@ const Workspace: React.FC = () => {
           profile={activeProfile}
           reasons={exec.pendingSafety.assessment.reasons}
           statements={exec.pendingSafety.targets}
+          preview={exec.pendingSafety.preview}
           onCancel={exec.cancelSafety}
           onConfirm={exec.confirmSafety}
         />

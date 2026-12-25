@@ -56,6 +56,8 @@ impl Default for FormatSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExecutionSettings {
+    /// 本番以外の接続でも、UPDATE / DELETE の前に対象の行を確認する
+    pub confirm_dml_everywhere: bool,
     /// 1 文あたりのタイムアウト秒数。0 なら無制限
     pub timeout_secs: u32,
 }

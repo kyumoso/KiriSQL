@@ -1,14 +1,18 @@
 import { X } from "lucide-react";
+import type React from "react";
 import type { SchemaTreeState } from "../../hooks/useSchemaTreeState";
 
 /** 左下のプロパティペイン（プロパティ | ソース | カラム） */
 export function ObjectInspector({
   tree,
   onInsertColumn,
+  onColumnPointerDown,
 }: {
   tree: SchemaTreeState;
   /** カラム名をダブルクリックしたときにエディタへ挿入する */
   onInsertColumn: (name: string) => void;
+  /** カラム行を押したとき（エディターへのドラッグを始める） */
+  onColumnPointerDown: (e: React.PointerEvent, name: string) => void;
 }) {
   const { inspectorTab, setInspectorTab, selectedTable, selectedDdl } = tree;
   return (
@@ -59,8 +63,9 @@ export function ObjectInspector({
               {selectedTable.table.columns.map((c) => (
                 <tr
                   key={c.name}
+                  onPointerDown={(e) => onColumnPointerDown(e, c.name)}
                   onDoubleClick={() => onInsertColumn(c.name)}
-                  title="ダブルクリックでエディタへ挿入"
+                  title="ドラッグまたはダブルクリックでエディタへ挿入"
                 >
                   <td className={c.isPrimaryKey ? "col-pk" : ""}>
                     {c.isPrimaryKey ? "PK " : ""}

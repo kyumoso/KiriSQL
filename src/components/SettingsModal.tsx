@@ -353,6 +353,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     タブの接続をつなぎ直します。トランザクション中なら取り消されます。
                     サーバー側では処理が最後まで続く場合があるので、更新系の SQL は結果を確認してください。
                   </div>
+                  <label className="settings-check">
+                    <input
+                      type="checkbox"
+                      checked={draft.execution.confirmDmlEverywhere}
+                      onChange={(e) => patch("execution", { confirmDmlEverywhere: e.target.checked })}
+                    />
+                    本番以外でも、UPDATE / DELETE の前に対象の行を確認する
+                  </label>
+                  <div className="form-hint">
+                    本番の接続と、WHERE の無い UPDATE / DELETE では、この設定に関係なく確認します。
+                  </div>
                 </section>
               </>
             )}
