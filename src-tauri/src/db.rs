@@ -9,7 +9,7 @@ use crate::sql_utils::{
     validate_read_only_sql_for_engine, StatementSpan,
 };
 use crate::sql_utils::{
-    detect_session_read_only_change, is_read_only_transaction_error, session_read_only_sql,
+    detect_schema_change, detect_session_read_only_change, is_read_only_transaction_error, session_read_only_sql,
     SESSION_READ_ONLY_VIA_SQL_BLOCKED,
 };
 use crate::ssh::SshTunnelGuard;
@@ -57,6 +57,8 @@ pub struct ActiveSession {
     /// 実行中クエリ一覧で「このアプリのどのタブか」を示すために使う。
     /// キャンセルでタブ接続を切り離した後もサーバー側でクエリが残ることがあるので、キャンセル時は消さない。
     pub tab_server_ids: HashMap<i64, String>,
+    /// タブで `USE x` などを流して、接続の既定と違う DB を使っているときの DB 名（履歴に残すため）
+    pub tab_schemas: HashMap<String, String>,
     pub _tunnel: Option<SshTunnelGuard>,
     /// TLS ハンドシェイク失敗により暗号化なしで接続している場合 true
     pub tls_disabled: bool,
@@ -1435,6 +1437,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 tab_server_ids: HashMap::new(),
+                tab_schemas: HashMap::new(),
                 _tunnel: None,
                 tls_disabled: false,
             }));
@@ -1524,6 +1527,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 tab_server_ids: HashMap::new(),
+                tab_schemas: HashMap::new(),
                 _tunnel: tunnel,
                 tls_disabled: tls_plain,
             }));
@@ -1616,6 +1620,7 @@ pub async fn connect_profile(
                 tab_mysql_conns: HashMap::new(),
                 tab_pg_conns: HashMap::new(),
                 tab_server_ids: HashMap::new(),
+                tab_schemas: HashMap::new(),
                 _tunnel: tunnel,
                 tls_disabled: tls_plain,
             }));
@@ -1645,7 +1650,11 @@ pub async fn close_tab_connection(state: &AppState, profile_id: &str, tab_id: &s
                 sess.tab_pg_conns.remove(tab_id),
             )
         };
-        arc.lock().await.tab_server_ids.retain(|_, t| t != tab_id);
+        {
+            let mut sess = arc.lock().await;
+            sess.tab_server_ids.retain(|_, t| t != tab_id);
+            sess.tab_schemas.remove(tab_id);
+        }
         if let Some(m) = removed_mysql {
             if let Ok(pinned) = Arc::try_unwrap(m) {
                 let _ = pinned.into_inner().conn.close().await;
@@ -2021,6 +2030,7 @@ pub async fn switch_schema(
             DriverHandle::Sqlite(_) => {}
         }
         sess.active_schema = schema_name.to_string();
+        sess.tab_schemas.clear();
         (
             sess.tab_mysql_conns.values().cloned().collect::<Vec<_>>(),
             sess.tab_pg_conns.values().cloned().collect::<Vec<_>>(),
@@ -2388,8 +2398,10 @@ async fn pg_backend_pid(conn: &mut PgConnection) -> Option<i64> {
 }
 
 async fn remember_tab_server_id(sess_arc: &Arc<AsyncMutex<ActiveSession>>, tab_id: &str, id: Option<i64>) {
+    let mut sess = sess_arc.lock().await;
+    // つなぎ直した接続は、接続の既定の DB に戻っている
+    sess.tab_schemas.remove(tab_id);
     if let Some(id) = id {
-        let mut sess = sess_arc.lock().await;
         sess.tab_server_ids.retain(|_, t| t != tab_id);
         sess.tab_server_ids.insert(id, tab_id.to_string());
     }
@@ -2652,6 +2664,15 @@ pub async fn execute_sql_batch(
         None
     };
 
+    // 履歴に残す DB 名。タブで USE などを流していればその DB、そうでなければ接続の既定の DB
+    let mut schema = {
+        let sess = arc.lock().await;
+        sess.tab_schemas.get(tab_id).cloned().unwrap_or_else(|| sess.active_schema.clone())
+    };
+    // 文ごとに書くと、多くの文を流したときに遅くなるので、1 秒ごとにまとめて書く
+    let mut history: Vec<HistoryEntry> = Vec::new();
+    let mut history_flushed = Instant::now();
+
     for (idx, span) in spans.iter().enumerate() {
         if cancel_sig.is_cancelled() {
             aborted = true;
@@ -2808,16 +2829,29 @@ pub async fn execute_sql_batch(
             res.status_message
         ));
 
-        storage::append_history(HistoryEntry {
+        history.push(HistoryEntry {
             id: Uuid::new_v4().to_string(),
             timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             profile_name: profile_name.clone(),
+            profile_id: Some(profile_id.to_string()),
+            schema: (!schema.is_empty()).then(|| schema.clone()),
+            run_count: 1,
             engine: engine.clone(),
             sql: crate::sql_utils::mask_sensitive_sql_for_history(&span.statement),
             status: res.status_message.clone(),
             is_error: res.is_error,
             execution_time_ms: res.execution_time_ms,
         });
+        if history_flushed.elapsed() > Duration::from_secs(1) {
+            storage::append_history(std::mem::take(&mut history));
+            history_flushed = Instant::now();
+        }
+        if !res.is_error {
+            if let Some(next) = detect_schema_change(&span.statement, &engine) {
+                arc.lock().await.tab_schemas.insert(tab_id.to_string(), next.clone());
+                schema = next;
+            }
+        }
 
         let is_err = res.is_error;
         if is_err && first_error.is_none() {
@@ -2842,6 +2876,7 @@ pub async fn execute_sql_batch(
         }
     }
 
+    storage::append_history(history);
     state.sql_batch_cancels.lock().await.remove(tab_id);
 
     // Query authoritative transaction status from the pinned connection (unless dropped on cancel)
@@ -4253,6 +4288,7 @@ pub(crate) async fn test_session_for_url(state: &AppState, profile_id: &str, url
         tab_mysql_conns: HashMap::new(),
         tab_pg_conns: HashMap::new(),
         tab_server_ids: HashMap::new(),
+        tab_schemas: HashMap::new(),
         _tunnel: None,
         tls_disabled: false,
     };

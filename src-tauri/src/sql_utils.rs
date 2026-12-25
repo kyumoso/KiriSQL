@@ -712,6 +712,26 @@ pub fn detect_session_read_only_change(sql: &str, engine: &DbEngine) -> Option<b
     None
 }
 
+/// 使う DB を切り替える文（MySQL の `USE x`、PostgreSQL の `SET search_path TO x`）なら、切り替え先の名前を返す
+pub fn detect_schema_change(sql: &str, engine: &DbEngine) -> Option<String> {
+    let body = strip_leading_comments_for_engine(sql, engine).trim().trim_end_matches(';').trim();
+    let pattern = match engine {
+        DbEngine::Mysql => r"(?i)^USE\s+(`(?:[^`]|``)+`|[^\s`]+)$",
+        DbEngine::Postgresql => {
+            r#"(?i)^SET\s+(?:SESSION\s+)?search_path\s*(?:=|\s+TO\s)\s*("(?:[^"]|"")+"|'[^']+'|[^\s,'"]+)"#
+        }
+        DbEngine::Sqlite => return None,
+    };
+    let name = Regex::new(pattern).ok()?.captures(body)?.get(1)?.as_str().to_string();
+    for q in ['`', '"', '\''] {
+        if let Some(inner) = name.strip_prefix(q).and_then(|n| n.strip_suffix(q)) {
+            return Some(inner.replace(&format!("{q}{q}"), &q.to_string()));
+        }
+    }
+    // PostgreSQL の引用符なしの名前は小文字になる
+    Some(if *engine == DbEngine::Postgresql { name.to_lowercase() } else { name })
+}
+
 /// DB から返ったエラーが「読み取り専用トランザクション内で書き込もうとした」ものかを判定する。
 /// MySQL / MariaDB: ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION (1792, SQLSTATE 25006)
 /// PostgreSQL     : read_only_sql_transaction (SQLSTATE 25006)
@@ -795,6 +815,18 @@ mod tests {
             detect_session_read_only_change("SET search_path TO public", &e),
             None
         );
+    }
+
+    #[test]
+    fn detects_schema_changes() {
+        let my = |s: &str| detect_schema_change(s, &DbEngine::Mysql);
+        let pg = |s: &str| detect_schema_change(s, &DbEngine::Postgresql);
+        assert_eq!(my("-- memo\nuse shop;").as_deref(), Some("shop"));
+        assert_eq!(my("USE `my ``db`").as_deref(), Some("my `db"));
+        assert_eq!(my("SELECT 1"), None);
+        assert_eq!(pg("SET search_path TO Sales, public;").as_deref(), Some("sales"));
+        assert_eq!(pg("set search_path = \"Sales\"").as_deref(), Some("Sales"));
+        assert_eq!(pg("SET LOCAL search_path TO x"), None);
     }
 
     #[test]

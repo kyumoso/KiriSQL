@@ -17,7 +17,7 @@ export interface SqlSafetyAssessment {
  * Strip SQL string literals, quoted identifiers, and comments (replacing with spaces
  * while keeping exact UTF-16 string length / index alignment).
  */
-function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
+export function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
   const chars = sql.split("");
   let i = 0;
   const n = chars.length;

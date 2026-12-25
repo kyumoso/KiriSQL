@@ -524,34 +524,126 @@ pub fn save_profiles(profiles: &[ConnectionProfile]) -> Result<Vec<String>, Stri
     Ok(unsaved)
 }
 
-pub fn load_history() -> Vec<HistoryEntry> {
-    let _guard = HISTORY_LOCK.lock().ok();
-    let path = config_dir().join("history.json");
-    let Ok(text) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&text).unwrap_or_default()
-}
+/// 残す履歴の件数（同じ SQL は 1 件に数える）
+const MAX_HISTORY: usize = 1000;
+/// 履歴全体の SQL の合計サイズの上限。長い INSERT 文などで履歴ファイルが大きくなりすぎるのを防ぐ
+const MAX_HISTORY_BYTES: usize = 20 * 1024 * 1024;
 
-pub fn append_history(entry: HistoryEntry) {
-    let _guard = HISTORY_LOCK.lock().ok();
-    let path = config_dir().join("history.json");
-    let mut items: Vec<HistoryEntry> = fs::read_to_string(&path)
+fn read_history(path: &std::path::Path) -> Vec<HistoryEntry> {
+    let items = fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    items.insert(0, entry);
-    if items.len() > 300 {
-        items.truncate(300);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&items) {
-        if fs::write(&path, json).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    merge_history(items, Vec::new())
+}
+
+/// 履歴（新しい順）に、いま実行した文（実行した順）を足す。
+/// 同じ接続・同じ DB の同じ SQL は 1 件にまとめて回数を足し、時刻と結果は最後の実行のものにする。
+fn merge_history(existing: Vec<HistoryEntry>, executed: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
+    let mut out: Vec<HistoryEntry> = Vec::with_capacity(existing.len() + executed.len());
+    let mut index: HashMap<(String, Option<String>, String), usize> = HashMap::new();
+    for e in executed.into_iter().rev().chain(existing) {
+        let conn = e.profile_id.clone().unwrap_or_else(|| format!("name:{}", e.profile_name));
+        match index.entry((conn, e.schema.clone(), e.sql.trim().to_string())) {
+            std::collections::hash_map::Entry::Occupied(o) => {
+                let kept = &mut out[*o.get()];
+                kept.run_count = kept.run_count.saturating_add(e.run_count);
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(out.len());
+                out.push(e);
             }
         }
+    }
+    let mut bytes = 0usize;
+    let keep = out
+        .iter()
+        .take(MAX_HISTORY)
+        .enumerate()
+        .take_while(|(i, e)| {
+            bytes += e.sql.len();
+            // 最後に流した文は、大きくても必ず残す
+            *i == 0 || bytes <= MAX_HISTORY_BYTES
+        })
+        .count();
+    out.truncate(keep);
+    out
+}
+
+pub fn load_history() -> Vec<HistoryEntry> {
+    let _guard = HISTORY_LOCK.lock().ok();
+    read_history(&config_dir().join("history.json"))
+}
+
+/// 実行した文（実行した順）を履歴に足す
+pub fn append_history(executed: Vec<HistoryEntry>) {
+    if executed.is_empty() {
+        return;
+    }
+    let _guard = HISTORY_LOCK.lock().ok();
+    let path = config_dir().join("history.json");
+    let items = merge_history(read_history(&path), executed);
+    let Ok(json) = serde_json::to_string(&items) else {
+        return;
+    };
+    // 書いている途中でアプリが終わっても、いまの履歴が壊れないよう、別のファイルに書いてから置き換える
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, json).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        let _ = fs::rename(&tmp, &path);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn entry(id: &str, profile: Option<&str>, schema: Option<&str>, sql: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: id.into(),
+            timestamp: format!("t{id}"),
+            profile_name: "開発".into(),
+            profile_id: profile.map(Into::into),
+            schema: schema.map(Into::into),
+            run_count: 1,
+            engine: DbEngine::Mysql,
+            sql: sql.into(),
+            status: format!("s{id}"),
+            is_error: false,
+            execution_time_ms: 1.0,
+        }
+    }
+
+    #[test]
+    fn same_sql_becomes_one_entry_with_the_latest_result() {
+        let old = vec![entry("2", Some("p"), Some("a"), "SELECT 1"), entry("1", Some("p"), Some("a"), "SELECT 2")];
+        let ran = vec![
+            entry("3", Some("p"), Some("a"), "SELECT 2 "),
+            entry("4", Some("p"), Some("b"), "SELECT 1"),
+            entry("5", Some("p"), Some("a"), "SELECT 2"),
+        ];
+        let got: Vec<_> = merge_history(old, ran).into_iter().map(|e| (e.id, e.run_count, e.status)).collect();
+        assert_eq!(got, [("5".into(), 3, "s5".into()), ("4".into(), 1, "s4".into()), ("2".into(), 1, "s2".into())]);
+    }
+
+    #[test]
+    fn keeps_the_newest_thousand() {
+        let old: Vec<_> = (0..MAX_HISTORY).map(|i| entry(&i.to_string(), Some("p"), None, &format!("SELECT {i}"))).collect();
+        let got = merge_history(old, vec![entry("new", Some("p"), None, "SELECT 'x'")]);
+        assert_eq!((got.len(), got[0].id.as_str(), got[999].id.as_str()), (MAX_HISTORY, "new", "998"));
+        let big = "x".repeat(MAX_HISTORY_BYTES + 1);
+        assert_eq!(merge_history(got, vec![entry("big", Some("p"), None, &big)]).len(), 1);
+    }
+
+    #[test]
+    fn reads_entries_written_by_older_versions() {
+        let old = r#"[{"id":"1","timestamp":"2026-12-25 10:00:00","profileName":"開発","engine":"mysql","sql":"SELECT 1","status":"ok","isError":false,"executionTimeMs":1.0}]"#;
+        let items: Vec<HistoryEntry> = serde_json::from_str(old).unwrap();
+        assert_eq!((items[0].run_count, items[0].schema.as_ref(), items[0].profile_id.as_ref()), (1, None, None));
     }
 }
 

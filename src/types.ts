@@ -221,8 +221,15 @@ export interface SqlSnippet {
 
 export interface HistoryEntry {
   id: string;
+  /** 最後に実行した時刻 (YYYY-MM-DD HH:MM:SS) */
   timestamp: string;
   profileName: string;
+  /** v1.3.6 までの履歴では null */
+  profileId: string | null;
+  /** 実行したときの DB（PostgreSQL はスキーマ）。v1.3.6 までの履歴では null */
+  schema: string | null;
+  /** 同じ接続・同じ DB で、同じ SQL を実行した回数 */
+  runCount: number;
   engine: DbEngine;
   sql: string;
   status: string;

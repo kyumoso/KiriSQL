@@ -752,7 +752,14 @@ const Workspace: React.FC = () => {
         <HistoryModal
           items={historyItems}
           onClose={() => modals.closeModal("history")}
+          profiles={profiles}
+          activeProfileId={activeProfile?.id ?? null}
           onOpenSql={(sql) => openSqlTab(sql)}
+          onInsertSql={(sql) => {
+            if (activeTab.kind === "sql" && editorRef.current) editorRef.current.insertAtCursor(sql);
+            else openSqlTab(sql);
+          }}
+          onToast={setStatus}
         />
       )}
 

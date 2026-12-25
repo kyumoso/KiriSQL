@@ -565,6 +565,7 @@ kbd {
       <div class="legend-item"><strong>UPDATE / DELETE の対象の確認</strong>本番の接続で更新するときと、WHERE の無い <code>UPDATE</code> / <code>DELETE</code> では、実行前の確認画面に対象の行数と先頭の 5 行を表示します。設定（<kbd>⌘,</kbd>）の「SQL」で、本番以外でも確認するようにできます。数えるのに 5 秒以上かかるときや、特殊な書き方の文では、件数の代わりに理由を表示します。</div>
       <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>エディタツールバーの「実行計画」から実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
       <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
+      <div class="legend-item"><strong>SQL履歴の検索</strong>ツールバーの「SQL履歴」で、実行した SQL を 1,000 件まで探せます。最初は今の接続の履歴だけを表示します。空白区切りの語をすべて含むものを探し、<code>-order</code> のように書くと除外、<code>"order by"</code> のように囲むと空白を含む語になります。接続・DB・期間・種類・成功 / エラーでも絞り込めます。同じ接続・同じ DB の同じ SQL は 1 行にまとめ、回数を表示します。<kbd>↑</kbd><kbd>↓</kbd> で選び、<kbd>Enter</kbd> でエディタに差し込み、ダブルクリックで新規タブに開きます。DB 名は、この機能が入ったバージョンから記録しています。</div>
       <div class="legend-item"><strong>SQLの比較実行 (処理前 / 処理後)</strong>同一 SQL の実行結果をスナップショット比較し、更新処理前後の差分をセル単位でハイライト確認できます。</div>
     </div>
   </section>

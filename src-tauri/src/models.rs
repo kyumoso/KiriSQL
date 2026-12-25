@@ -364,12 +364,26 @@ pub struct DmlProgressEvent {
     pub done: bool,
 }
 
+fn one() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub id: String,
+    /// 最後に実行した時刻
     pub timestamp: String,
     pub profile_name: String,
+    /// 接続の ID（v1.3.6 までの履歴には無い）
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    /// 実行したときの DB（PostgreSQL はスキーマ）。v1.3.6 までの履歴には無い
+    #[serde(default)]
+    pub schema: Option<String>,
+    /// 同じ接続・同じ DB で、同じ SQL を実行した回数
+    #[serde(default = "one")]
+    pub run_count: u32,
     pub engine: DbEngine,
     pub sql: String,
     pub status: String,

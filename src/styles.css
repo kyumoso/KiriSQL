@@ -1492,7 +1492,7 @@ body,
 
 .conn-modal { width: 780px; height: 540px; }
 .converter-modal { width: 960px; height: 640px; }
-.history-modal { width: 760px; height: 540px; }
+.history-modal { width: min(1000px, 94vw); height: min(640px, 90vh); }
 
 .modal-header {
   display: flex;
@@ -2884,42 +2884,174 @@ body,
   font-size: 11px;
 }
 
-.history-list {
-  flex: 1;
-  overflow: auto;
-  padding: 10px;
+.history-filter {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  padding: 10px 10px 0;
+}
+
+.history-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+}
+
+.history-search:focus-within {
+  border-color: var(--accent);
+}
+
+.history-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.history-filter select {
+  height: 28px;
+  max-width: 220px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.history-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.history-list {
+  flex: 0 0 44%;
+  overflow: auto;
 }
 
 .history-item {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-sidebar);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
 }
 
-.history-item.err {
-  border-color: var(--danger);
+.history-item:hover {
+  background: var(--bg-hover);
+}
+
+.history-item.selected {
+  background: rgba(36, 108, 209, 0.16);
 }
 
 .history-meta {
   display: flex;
   gap: 10px;
-  font-size: 11px;
+  margin-bottom: 3px;
   color: var(--text-secondary);
-  margin-bottom: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.history-item.err .history-meta::before {
+  content: "エラー";
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.history-where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-count {
+  font-weight: 600;
 }
 
 .history-sql {
+  max-height: 32px;
   margin: 0;
+  overflow: hidden;
   font-family: ui-monospace, Menlo, monospace;
   font-size: 11.5px;
+  line-height: 16px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history-modal mark {
+  border-radius: 2px;
+  background: rgba(245, 158, 11, 0.4);
+  color: inherit;
+}
+
+.history-detail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-left: 1px solid var(--border);
+}
+
+.history-detail dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.history-detail dt {
+  color: var(--text-secondary);
+}
+
+.history-detail dd {
   max-height: 80px;
-  overflow: hidden;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.history-error {
+  color: var(--danger);
+}
+
+.history-full-sql {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-sidebar);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* DB Tree Connection Row (Swift KiriSQL SleekTreeRowView + DBTreeConnectionCellView parity) */
