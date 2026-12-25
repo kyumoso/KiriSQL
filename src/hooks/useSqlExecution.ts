@@ -3,7 +3,6 @@ import { api } from "../api";
 import type { BatchStatusMeta } from "../components/ResultPane";
 import type { SqlEditorHandle } from "../components/SqlEditorPane";
 import { useSetStatus } from "../context/StatusContext";
-import { applyPseudoParameters, normalizePseudoCommands, unsupportedPseudoCommand } from "../pseudoCommands";
 import {
   assessSqlSafety,
   extractBindParameters,
@@ -253,27 +252,21 @@ export function useSqlExecution({
       if (!activeProfile) return;
       const sess = sessionOverride ?? activeSession;
       if (!sess) return;
-      let targets: string[];
-      try {
-        // 実行時と同じ引数で、実際に流れる文だけを取り出す
-        targets = await api.resolveSqlTargets({
-          engine: activeProfile.engine,
-          fullText: normalizeSqlDelimiter(resolvedSql, sqlDelimiter),
-          selectedStart: selStart,
-          selectedEnd: selEnd,
-          mode: execMode,
-        });
-      } catch (e) {
-        setStatus(`実行対象のSQLを確認できなかったため、実行を中止しました: ${String(e)}`);
-        return;
-      }
-      // 無視して流すと、退避されるはずのデータが消えたり置換前の SQL が動いたりするので止める
-      const unsupported = targets.map((t) => unsupportedPseudoCommand(t, activeProfile.engine)).find(Boolean);
-      if (unsupported) {
-        setStatus(`擬似命令 ${unsupported} には対応していないため、実行を中止しました（コメントを消すと実行できます）`);
-        return;
-      }
       if (!sess.isReadOnly) {
+        let targets: string[];
+        try {
+          // 実行時と同じ引数で、実際に流れる文だけを取り出す
+          targets = await api.resolveSqlTargets({
+            engine: activeProfile.engine,
+            fullText: normalizeSqlDelimiter(resolvedSql, sqlDelimiter),
+            selectedStart: selStart,
+            selectedEnd: selEnd,
+            mode: execMode,
+          });
+        } catch (e) {
+          setStatus(`実行対象のSQLを確認できなかったため、実行を中止しました: ${String(e)}`);
+          return;
+        }
         const assessment = assessSqlSafety(
           targets,
           activeProfile.environment,
@@ -307,44 +300,31 @@ export function useSqlExecution({
       if (!sess) return;
     }
     const sel = editorRef.current?.getSelection() ?? { start: 0, end: 0 };
+    const selEnd = sel.end > sel.start ? sel.end : null;
     // 選択位置はエディタ内の文書が基準。CRLF のファイルを開いた直後の activeTab.sql は改行が 2 文字で位置がずれる
-    const editorText = editorRef.current?.getText() ?? activeTab.sql;
-    const { engine } = activeProfile;
-    // 擬似命令 (--*SetParameter など)。前の 2 つは文字数を変えないので、選択位置はそのまま使える
-    const pseudo = applyPseudoParameters(
-      normalizePseudoCommands(normalizeSqlDelimiter(editorText, sqlDelimiter), engine),
-      engine
-    );
-    if (pseudo.error) {
-      setStatus(`実行を中止しました: ${pseudo.error}`);
-      return;
-    }
-    const fullText = pseudo.sql;
-    const selStart = pseudo.mapOffset(sel.start);
-    const selEnd = sel.end > sel.start ? pseudo.mapOffset(sel.end) : null;
-    const targetSlice = selEnd !== null ? fullText.slice(selStart, selEnd) : fullText;
-    const bindParams = extractBindParameters(targetSlice, engine);
+    const fullText = editorRef.current?.getText() ?? activeTab.sql;
+    const targetSlice = selEnd !== null ? fullText.slice(sel.start, selEnd) : fullText;
+    const bindParams = extractBindParameters(targetSlice, activeProfile.engine);
     if (bindParams.length > 0) {
       const initVals: Record<string, BindInputValue> = {};
       for (const p of bindParams) {
-        initVals[p] = pseudo.initialValues[p] ??
-          lastBindValuesRef.current[p] ?? {
-            value: "",
-            isNull: false,
-            isRaw: false,
-          };
+        initVals[p] = lastBindValuesRef.current[p] ?? {
+          value: "",
+          isNull: false,
+          isRaw: false,
+        };
       }
       setPendingBind({
         params: bindParams,
         values: initVals,
         rawSql: fullText,
-        selStart,
+        selStart: sel.start,
         selEnd,
       });
       return;
     }
-    checkSafetyThenExecute(fullText, selStart, selEnd, sess);
-  }, [activeProfile, activeSession, activeTab, checkSafetyThenExecute, editorRef, ensureConnected, setStatus, sqlDelimiter]);
+    checkSafetyThenExecute(fullText, sel.start, selEnd, sess);
+  }, [activeProfile, activeSession, activeTab, checkSafetyThenExecute, editorRef, ensureConnected, setStatus]);
 
   /** バインド変数ダイアログで「実行」が押されたとき */
   const applyBindValues = (values: Record<string, BindInputValue>) => {
@@ -385,19 +365,12 @@ export function useSqlExecution({
       setStatus("EXPLAIN 対象のSQL文がありません。");
       return;
     }
-    const { engine } = activeProfile;
-    const pseudo = applyPseudoParameters(normalizePseudoCommands(activeTab.sql, engine), engine);
-    if (pseudo.error) {
-      setStatus(`EXPLAIN を中止しました: ${pseudo.error}`);
-      return;
-    }
-    const explainSql = pseudo.sql;
     if (!activeSession) {
       const sess = await ensureConnected(activeProfile);
       if (!sess) return;
     }
     try {
-      const res = await api.executeExplain(activeProfile.id, explainSql);
+      const res = await api.executeExplain(activeProfile.id, activeTab.sql);
       setExplainByTab((prev) => ({ ...prev, [activeTab.id]: res }));
       setStatus(`EXPLAIN 実行計画を取得しました (${res.executionTimeMs.toFixed(1)} ms)`);
     } catch (e) {

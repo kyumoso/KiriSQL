@@ -246,8 +246,6 @@ export interface SqlTabDoc {
   sql: string;
   filePath?: string | null;
   tableMeta?: TableMeta | null;
-  /** テーブルエディタを開いたときの WHERE 条件（外部キーでつながる行を開くとき） */
-  tableFilter?: { where: string; seq: number };
   boundProfileId: string | null;
   isDirty: boolean;
   lastBatch: BatchStatementItem[];

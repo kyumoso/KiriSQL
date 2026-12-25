@@ -40,8 +40,6 @@ import {
 } from "../resultRowLimit";
 import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
 import { logicalMapForSql } from "../logicalNames";
-import { resultPresentation } from "../pseudoCommands";
-import { buildTableLinks, relatedRowsOf, type RelatedRows, type TableLink } from "../relatedRows";
 import {
   DEFAULT_EXTRACTOR,
   EXTRACTORS,
@@ -130,13 +128,7 @@ interface ResultPaneProps {
   /** このタブでピン留めした結果（再実行しても残る） */
   pinnedResults?: PinnedResult[];
   onPinnedChange?: (next: PinnedResult[]) => void;
-  /** 外部キーでつながる行を、条件付きでテーブルエディタに開く */
-  onOpenRelatedRows?: (table: TableMeta, where: string) => void;
-  activeSchema?: string;
 }
-
-/** セルの右クリックメニューに出す「つながる行」の上限（多くのテーブルから参照される列で画面からあふれないように） */
-const MAX_RELATED_ITEMS = 8;
 
 export const ResultPane: React.FC<ResultPaneProps> = ({
   batch,
@@ -161,28 +153,20 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   onReloadCurrentQuery,
   pinnedResults = [],
   onPinnedChange,
-  onOpenRelatedRows,
-  activeSchema,
 }) => {
   const batchSheets = useMemo(
     () =>
       batch
         .filter((b) => !b.result.isError && b.result.columns.length > 0)
-        .map((b, idx) => {
-          // 擬似命令 (--*DataTitle / --*Captions など) で付けた名前と見出し
-          const { title, captions } = resultPresentation(b.sql, b.result.columns, engine);
-          return {
-            title: `${title ?? `結果${idx + 1}`} (${b.result.rows.length}件)`,
-            namedTitle: title,
-            captions,
-            sql: b.sql,
-            preview: b.preview,
-            result: b.result,
-            resultId: b.resultId as string | undefined,
-            pinnedId: undefined as string | undefined,
-          };
-        }),
-    [batch, engine]
+        .map((b, idx) => ({
+          title: `結果${idx + 1} (${b.result.rows.length}件)`,
+          sql: b.sql,
+          preview: b.preview,
+          result: b.result,
+          resultId: b.resultId as string | undefined,
+          pinnedId: undefined as string | undefined,
+        })),
+    [batch]
   );
   // ピン留めした結果は、実行結果のタブの後ろに並べる（読み取り専用）
   const sheets = useMemo(
@@ -190,8 +174,6 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       ...batchSheets,
       ...pinnedResults.map((p) => ({
         title: `${p.label} (${p.result.rows.length}件)`,
-        namedTitle: null as string | null,
-        captions: resultPresentation(p.sql, p.result.columns, engine).captions,
         sql: p.sql,
         preview: p.sql.slice(0, 200),
         result: p.result,
@@ -199,7 +181,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         pinnedId: p.id as string | undefined,
       })),
     ],
-    [batchSheets, pinnedResults, engine]
+    [batchSheets, pinnedResults]
   );
 
   const hasError = useMemo(() => batch.some((b) => b.result.isError), [batch]);
@@ -250,34 +232,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     y: number;
     backingRow: number;
     c: number;
-    related: RelatedRows[];
   } | null>(null);
-  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
-  // 結果ペインは画面の下側にあるので、メニューが画面からはみ出すときは内側へずらす
-  useLayoutEffect(() => {
-    const el = ctxMenuRef.current;
-    if (!el || !cellCtxMenu) return;
-    const { width, height } = el.getBoundingClientRect();
-    el.style.left = `${Math.max(8, Math.min(cellCtxMenu.x, window.innerWidth - width - 8))}px`;
-    el.style.top = `${Math.max(8, Math.min(cellCtxMenu.y, window.innerHeight - height - 8))}px`;
-  }, [cellCtxMenu]);
-  // テーブルが多いと重いので、最初に右クリックしたときに作って使い回す
-  const linksRef = useRef<{ tables: TableMeta[]; links: TableLink[] } | null>(null);
-  const relatedRowsAt = (backingRow: number, col: number): RelatedRows[] => {
-    if (!currentSheet || !onOpenRelatedRows) return [];
-    if (linksRef.current?.tables !== tables) linksRef.current = { tables, links: buildTableLinks(tables) };
-    const { columns } = currentSheet.result;
-    return relatedRowsOf({
-      links: linksRef.current.links,
-      tables,
-      sql: currentSheet.sql,
-      engine,
-      activeSchema,
-      columns,
-      row: columns.map((_, i) => getCellValue(backingRow, i)),
-      col,
-    });
-  };
 
   // Selection state (cell / range / rows / columns / all)
   const [selRange, setSelRange] = useState<{
@@ -381,34 +336,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
   const currentSheet = activeTab < sheets.length ? sheets[activeTab] : null;
   // 結果の SQL が参照しているテーブルから論理名を引く（列名だけで引くと別テーブルの論理名が付く）
-  const schemaLogicalMap = useMemo(
+  const columnLogicalMap = useMemo(
     () => logicalMapForSql(tables, currentSheet?.sql, globalColumnLogicalMap),
     [tables, currentSheet?.sql, globalColumnLogicalMap]
   );
-  /** 列番号ごとの見出し（論理名）。擬似命令で付けた見出しを優先する。無ければ空文字 */
-  const columnLabels = useMemo(
-    () =>
-      currentSheet?.result.columns.map(
-        (c, i) => currentSheet.captions[i] ?? schemaLogicalMap[c.toLowerCase()] ?? ""
-      ) ?? [],
-    [currentSheet, schemaLogicalMap]
-  );
-  /** 列名で見出しを引く表示（縦表示・グラフ・比較）用。同じ列名に違う見出しが付いているときは出さない */
-  const columnLogicalMap = useMemo(() => {
-    if (!currentSheet?.captions.some(Boolean)) return schemaLogicalMap;
-    const map = { ...schemaLogicalMap };
-    const conflicted = new Set<string>();
-    const seen = new Map<string, string>();
-    currentSheet.result.columns.forEach((c, i) => {
-      const key = c.toLowerCase();
-      const label = columnLabels[i];
-      if (seen.has(key) && seen.get(key) !== label) conflicted.add(key);
-      seen.set(key, label);
-      map[key] = label;
-    });
-    for (const key of conflicted) delete map[key];
-    return map;
-  }, [currentSheet, schemaLogicalMap, columnLabels]);
   // ピン留めした結果は編集しない
   const isReadOnly = connReadOnly || !!currentSheet?.pinnedId;
 
@@ -437,7 +368,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     const hhmmss = now.toLocaleTimeString("ja-JP", { hour12: false });
     const pin: PinnedResult = {
       id: `pin-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
-      label: currentSheet.namedTitle ? `📌 ${currentSheet.namedTitle} ${hhmmss}` : `📌 ${hhmmss}`,
+      label: `📌 ${hhmmss}`,
       sql: currentSheet.sql,
       pinnedAt: now.getTime(),
       // 未コミットの編集は含めず、取得したときの値を残す
@@ -838,7 +769,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         engine,
         tableName: extra.tableName ?? null,
         keyColumns: extra.keyColumns ?? [],
-        logicalHeaders: colIndices.map((ci) => columnLabels[ci]),
+        logicalHeaders: colIndices.map((ci) => columnLogicalMap[allCols[ci].toLowerCase()] ?? ""),
         includeLogicalRow: showLogical,
       });
       onToast(
@@ -860,7 +791,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     if (await copyViaRust("excel")) return;
     const { allCols, colIndices, visRows } = getCopyScopeIndices();
     const cols = colIndices.map((ci) => allCols[ci]);
-    const logical = colIndices.map((ci) => columnLabels[ci]);
+    const logical = cols.map((c) => columnLogicalMap[c.toLowerCase()] ?? "");
     const rows = visRows.map((bRow) =>
       colIndices.map((ci) => getCellValue(bRow, ci))
     );
@@ -1034,17 +965,15 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const handleExportXlsx = async (allTabs: boolean) => {
     const targetSheets: XlsxSheetInput[] = (
       allTabs ? sheets : currentSheet ? [currentSheet] : []
-    ).map((s) => {
-      // 全部の結果をまとめて出すときも、見出しはシートごとの SQL から決める
-      const logicalMap = logicalMapForSql(tables, s.sql, globalColumnLogicalMap);
-      return {
-        sheetTitle: s.title,
-        columns: s.result.columns,
-        columnTypes: s.result.columnTypes,
-        logicalHeaders: s.result.columns.map((c, i) => s.captions[i] ?? logicalMap[c.toLowerCase()] ?? ""),
-        rows: s.result.rows,
-      };
-    });
+    ).map((s) => ({
+      sheetTitle: s.title,
+      columns: s.result.columns,
+      columnTypes: s.result.columnTypes,
+      logicalHeaders: s.result.columns.map(
+        (c) => columnLogicalMap[c.toLowerCase()] ?? ""
+      ),
+      rows: s.result.rows,
+    }));
     if (targetSheets.length === 0) return;
     const path = await api.saveFileDialog(
       buildXlsxDefaultFileName(
@@ -1851,7 +1780,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                     No
                   </th>
                   {currentSheet.result.columns.map((col, ci) => {
-                    const lg = columnLabels[ci];
+                    const lg = columnLogicalMap[col.toLowerCase()];
                     const isSorted = sortCol === ci;
                     const isColSelected =
                       selMode === "all" ||
@@ -2077,7 +2006,6 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                                 y: e.clientY,
                                 backingRow: bRow,
                                 c: ci,
-                                related: relatedRowsAt(bRow, ci),
                               });
                             }}
                             onDoubleClick={() => {
@@ -2167,38 +2095,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       {cellCtxMenu && currentSheet && (
         <div
           className="ctx-menu"
-          ref={ctxMenuRef}
           style={{ left: cellCtxMenu.x, top: cellCtxMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          {cellCtxMenu.related.length > 0 && (
-            <>
-              {cellCtxMenu.related.slice(0, MAX_RELATED_ITEMS).map((rel, i) => (
-                <button
-                  key={i}
-                  className="ctx-related"
-                  title={`${rel.table.name} を WHERE ${rel.where} で開く${
-                    rel.inferred ? "\n外部キー制約は無く、列名からつながりを推定しています" : ""
-                  }`}
-                  onClick={() => {
-                    onOpenRelatedRows?.(rel.table, rel.where);
-                    setCellCtxMenu(null);
-                  }}
-                >
-                  <span>
-                    {rel.direction === "parent" ? "参照先の行を開く" : "参照元の行を開く"}: {rel.table.name}
-                    {rel.table.logicalComment ? `（${rel.table.logicalComment}）` : ""}
-                    {rel.inferred && <span className="ctx-related-inferred">推定</span>}
-                  </span>
-                  <code>{rel.where}</code>
-                </button>
-              ))}
-              {cellCtxMenu.related.length > MAX_RELATED_ITEMS && (
-                <div className="ctx-related-more">ほか {cellCtxMenu.related.length - MAX_RELATED_ITEMS} テーブル</div>
-              )}
-              <div className="ctx-sep" />
-            </>
-          )}
           <button
             disabled={isReadOnly}
             onClick={() => {

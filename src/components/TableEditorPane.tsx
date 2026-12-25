@@ -33,9 +33,6 @@ interface TableEditorPaneProps {
   onToast: (msg: string) => void;
   onOpenSqlInNewTab: (sql: string) => void;
   onOpenRelatedTable: (tableName: string) => void;
-  onOpenRelatedRows: (table: TableMeta, where: string) => void;
-  /** 開いたときの WHERE 条件。seq が変わるたびに適用する */
-  initialFilter?: { where: string; seq: number };
 }
 
 const LIMIT_OPTIONS = [
@@ -83,8 +80,6 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
   onToast,
   onOpenSqlInNewTab,
   onOpenRelatedTable,
-  onOpenRelatedRows,
-  initialFilter,
 }) => {
   const [subTab, setSubTab] = useState<"data" | "cols" | "idx" | "fk" | "revfk" | "trg" | "ddl">("data");
   const [whereClause, setWhereClause] = useState<string>("");
@@ -241,14 +236,12 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
 
   useEffect(() => {
     const tabKey = `table-${table.schema}.${table.name}`;
-    const where = initialFilter?.where ?? "";
-    if (where) setSubTab("data");
-    setWhereClause(where);
+    setWhereClause("");
     setMarkerQuery("");
     valueCacheRef.current = new Map();
     setWhereHistory(loadWhereHistory(whereHistoryKey(profileId, table.schema, table.name)));
     setHistoryOpen(false);
-    loadData(where, limitVal);
+    loadData("", limitVal);
     api
       .fetchTableDdl(profileId, table.schema, table.name)
       .then((d) => setDdlText(d))
@@ -256,7 +249,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
     return () => {
       api.closeTabConnection(profileId, tabKey).catch(() => {});
     };
-  }, [profileId, table.schema, table.name, initialFilter?.seq]);
+  }, [profileId, table.schema, table.name]);
 
   // 中身の行数に合わせて高さを決める（ドラッグで伸ばした高さより低くはしない）
   useLayoutEffect(() => {
@@ -718,8 +711,6 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
               notNullColumns={nnColumns}
               onToast={onToast}
               onReloadCurrentQuery={() => loadData()}
-              onOpenRelatedRows={onOpenRelatedRows}
-              activeSchema={activeSchema}
             />
           </div>
         </div>
