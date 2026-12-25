@@ -561,6 +561,8 @@ kbd {
       <div class="legend-item"><strong>補完候補の操作 (<kbd>Tab</kbd> / <kbd>⇧Tab</kbd> / <kbd>Enter</kbd>)</strong><kbd>Tab</kbd> で次の候補へ移動（候補が1件のみなら即確定）、<kbd>⇧Tab</kbd> で前の候補へ移動、<kbd>Enter</kbd> で確定します。日本語論理名やスネークケース頭文字での絞り込みにも対応します。</div>
       <div class="legend-item"><strong>よく使うSQL (スニペット) (<kbd>⌘J</kbd> / <kbd>⇧⌘J</kbd>)</strong>エディタで SQL を選択して <kbd>⇧⌘J</kbd>（未選択なら全体）で名前を付けて保存できます。保存したスニペットは補完候補に ★ 付きで出るので、名前やメモの一部を入力して <kbd>Enter</kbd> で挿入できます。<kbd>⌘J</kbd> の一覧では検索・編集・削除・新規タブで開くができます。SQL 内に <code>${テーブル}</code> のように書くと、挿入後に <kbd>Tab</kbd> で順に入力欄を移動できます。</div>
       <div class="legend-item"><strong>バインド変数 (<code class="param">:param</code> / <code class="param">@param</code>)</strong>SQL 内にバインド変数が含まれる場合、実行時に入力モーダルが自動で開き、文字列・数値/生SQL・NULL を指定して実行できます（直前の入力値を記憶）。</div>
+      <div class="legend-item"><strong>テーブル名・カラム名のドラッグ</strong>DBツリーのテーブルをエディタへドラッグすると、落とした位置に差し込めます。離したところに出る一覧で、テーブル名、<code>SELECT</code> / <code>INSERT</code> / <code>UPDATE</code> / <code>DELETE</code> 文、<code>CREATE TABLE</code> 文から選びます（そのまま <kbd>Enter</kbd> でテーブル名）。左下の「カラム」のカラム名もドラッグできます。<kbd>Esc</kbd> で中止します。</div>
+      <div class="legend-item"><strong>UPDATE / DELETE の対象の確認</strong>本番の接続で更新するときと、WHERE の無い <code>UPDATE</code> / <code>DELETE</code> では、実行前の確認画面に対象の行数と先頭の 5 行を表示します。設定（<kbd>⌘,</kbd>）の「SQL」で、本番以外でも確認するようにできます。数えるのに 5 秒以上かかるときや、特殊な書き方の文では、件数の代わりに理由を表示します。</div>
       <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>エディタツールバーの「実行計画」から実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
       <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
       <div class="legend-item"><strong>SQLの比較実行 (処理前 / 処理後)</strong>同一 SQL の実行結果をスナップショット比較し、更新処理前後の差分をセル単位でハイライト確認できます。</div>
@@ -600,6 +602,8 @@ kbd {
     <div class="legend">
       <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、変更があるときに出る「反映 N件」で一括コミット、「取消」で全破棄します。表示は「表 / 縦 / グラフ」で切り替え、ファイル保存は「保存▾」（Excel / CSV / TSV）から行えます。</div>
       <div class="legend-item"><strong><span class="pin green">2</span> ソート・選択・範囲集計</strong>カラムヘッダ押下で昇順→降順→解除ソート。左上 <code>No</code> クリックまたは <kbd>⌘A</kbd> で全選択、行番号ドラッグで行選択、<code>Shift+ヘッダクリック</code> で列選択。ドラッグ選択時は合計・平均・最小・最大を自動集計します。</div>
+      <div class="legend-item"><strong>矢印キーでの移動</strong>セルを選んで <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> で移動、<kbd>⇧</kbd> を押しながらで範囲選択、<kbd>⌘</kbd> を押しながらで端まで移動します。<kbd>PageUp</kbd> / <kbd>PageDown</kbd> / <kbd>Home</kbd> / <kbd>End</kbd> も使えます。</div>
+      <div class="legend-item"><strong>Excel からの貼り付け</strong>Excel でセルをコピーし、表のセルを選んで <kbd>⌘V</kbd> で右下へ貼り付けます。最後の行を超えた分は新しい行になります。1 セルだけコピーしたときは、選択範囲すべてに同じ値が入ります。空のセルは NULL、数値の列の桁区切りカンマは外します。「反映」を押すまで DB は変わりません。</div>
       <div class="legend-item"><strong>レコードビュー（縦表示）</strong>行番号をダブルクリック、または結果ツールバーの「縦」 / <kbd>⇧⌘R</kbd> で、選んだ行を「列名・論理名・型・値」の縦並びで表示します。<kbd>↑</kbd><kbd>↓</kbd> で前後の行へ移動、列名・値での絞り込みや NULL 列を隠すこともできます。複数行を選んでいると最大 20 行を横に並べ、値が違う列を色付けして比較できます。</div>
       <div class="legend-item"><strong>結果のピン留め・比較</strong>結果ツールバーのピンで、いまの結果をタブに残せます（SQL を流し直しても消えず、読み取り専用。1 タブ 5 件まで・アプリを閉じると消えます）。比較ボタンで、ピンといまの結果を照合キー（主キーや id 列、または行の順番）で突き合わせ、変更・追加・削除された行を色分けして表示します。更新処理の前後確認に便利です。</div>
       <div class="legend-item"><strong>結果のグラフ</strong>結果ツールバーの「グラフ」で、結果を棒グラフ・折れ線で表示します。X 軸の列と値（数値の列、最大 8 列）を選べ、日付らしい列は折れ線で始まります。同じ X の行は合計して表示、マウスを乗せると値を表示、「SVG保存」で画像として保存できます。</div>
@@ -665,6 +669,8 @@ kbd {
         <tr><td><kbd>⌘</kbd> + <kbd>/</kbd></td><td>選択行のコメントアウト切替 (<code>--</code>)</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>Z</kbd> / <kbd>⇧</kbd> + <kbd>⌘</kbd> + <kbd>Z</kbd></td><td>元に戻す / やり直す</td><td>SQLエディタ</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>A</kbd></td><td>グリッド全セル選択（クリック済みの結果表）</td><td>結果グリッド</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>セルの移動（<kbd>⇧</kbd> で範囲選択、<kbd>⌘</kbd> で端まで）</td><td>結果グリッド</td></tr>
+        <tr><td><kbd>⌘</kbd> + <kbd>V</kbd></td><td>Excel などでコピーしたセルを貼り付け</td><td>結果グリッド</td></tr>
         <tr><td><kbd>⌘</kbd> + <kbd>P</kbd></td><td>全スキーマ・全接続からテーブルを検索（クイック検索）</td><td>全体</td></tr>
         <tr><td><kbd>F12</kbd></td><td>左側データベースツリーの表示 / 非表示切替</td><td>全体</td></tr>
         <tr><td><kbd>F1</kbd></td><td>この操作ガイド (HTML ヘルプ) をブラウザで開く</td><td>全体</td></tr>

@@ -6,7 +6,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   onePassword: { enabled: false, cliPath: "" },
   editor: { fontSize: 12.5, lineWrapping: false, tabSize: 2, showRuler: true },
   format: { keywordCase: "upper", indentWidth: 2 },
-  execution: { timeoutSecs: 0 },
+  execution: { timeoutSecs: 0, confirmDmlEverywhere: false },
   updates: { checkOnStartup: true },
   envColors: DEFAULT_ENV_COLORS,
 };

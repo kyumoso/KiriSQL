@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { padForInsert } from "../dropSql";
 import { Annotation, Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 
 /** タブ切替などで外から本文を差し替えた変更（ユーザーの編集ではないので onChange に流さない） */
@@ -730,9 +731,21 @@ function buildKiriCompletionSource(
   };
 }
 
+/** ドラッグ中の名前を落とす位置（文書内の位置と、画面上の縦線の場所） */
+export interface EditorDropPoint {
+  pos: number;
+  left: number;
+  top: number;
+  bottom: number;
+}
+
 export interface SqlEditorHandle {
   getSelection: () => { start: number; end: number };
   insertAtCursor: (text: string) => void;
+  /** 画面上の座標に当たる文書の位置。エディターの外なら null */
+  dropPointAt: (x: number, y: number) => EditorDropPoint | null;
+  /** 指定した位置に差し込む（前後の単語とくっつくときは空白を足す） */
+  insertAt: (pos: number, text: string) => void;
   /** スニペットを挿入（`${…}` は Tab で移動できる入力欄になる） */
   insertSnippet: (sql: string) => void;
   /** エディタの現在の全文 */
@@ -1046,6 +1059,27 @@ export const SqlEditorPane: React.FC<SqlEditorPaneProps> = ({
           view.dispatch({
             changes: { from: sel.from, to: sel.to, insert: text },
             selection: { anchor: sel.from + text.length },
+          });
+          view.focus();
+        },
+        dropPointAt: (x, y) => {
+          const box = view.scrollDOM.getBoundingClientRect();
+          if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+          // ダイアログなどが上に重なっているときは落とせない
+          if (!view.dom.contains(document.elementFromPoint(x, y))) return null;
+          const pos = view.posAtCoords({ x, y }, false);
+          const c = view.coordsAtPos(pos);
+          return c ? { pos, left: c.left, top: c.top, bottom: c.bottom } : null;
+        },
+        insertAt: (rawPos, text) => {
+          const doc = view.state.doc;
+          const pos = Math.min(rawPos, doc.length);
+          const insert = padForInsert(text, doc.sliceString(pos - 1, pos), doc.sliceString(pos, pos + 1));
+          view.dispatch({
+            changes: { from: pos, insert },
+            selection: { anchor: pos + insert.length },
+            scrollIntoView: true,
+            userEvent: "input.drop",
           });
           view.focus();
         },

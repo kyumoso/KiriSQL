@@ -13,6 +13,7 @@ import {
 } from "../sqlSafetyAndBind";
 import type {
   ConnectionProfile,
+  DmlPreviewResponse,
   ExplainResult,
   FileBatchExecutionResponse,
   QueryResult,
@@ -44,6 +45,8 @@ interface UseSqlExecutionArgs {
   patchTab: (tabId: string, patch: Partial<SqlTabDoc>) => void;
   updateActiveTab: (patch: Partial<SqlTabDoc>) => void;
   editorRef: RefObject<SqlEditorHandle | null>;
+  /** 本番以外の接続でも UPDATE / DELETE の前に確認する（設定画面） */
+  confirmDmlEverywhere: boolean;
 }
 
 interface PendingBind {
@@ -54,14 +57,24 @@ interface PendingBind {
   selEnd: number | null;
 }
 
+/** 確認ダイアログに出す「対象になる行」の状態。UPDATE / DELETE が無いときは null */
+export type DmlPreviewState =
+  | { status: "loading" }
+  | { status: "done"; result: DmlPreviewResponse }
+  | { status: "error"; message: string };
+
 interface PendingSafety {
   assessment: SqlSafetyAssessment;
   /** 確認ダイアログに出す、実際に実行される文 */
   targets: string[];
+  preview: DmlPreviewState | null;
   resolvedSql: string;
   selStart: number;
   selEnd: number | null;
 }
+
+/** 対象の行を調べる価値のある文が含まれていそうか（正確な判定は Rust 側） */
+const hasUpdateOrDelete = (targets: string[]) => targets.some((t) => /\b(?:UPDATE|DELETE)\b/i.test(t));
 
 const DELIMITER_KEY = "kirisql.sqlDelimiter";
 const ROLLBACK_ON_ERROR_KEY = "kirisql.rollbackOnError";
@@ -74,6 +87,7 @@ export function useSqlExecution({
   patchTab,
   updateActiveTab,
   editorRef,
+  confirmDmlEverywhere,
 }: UseSqlExecutionArgs) {
   const setStatus = useSetStatus();
   const [execMode, setExecMode] = useState<ExecMode>("caret");
@@ -271,16 +285,43 @@ export function useSqlExecution({
           targets,
           activeProfile.environment,
           activeProfile.engine,
-          execMode === "procedure"
+          execMode === "procedure",
+          confirmDmlEverywhere
         );
         if (assessment.requiresConfirm) {
-          setPendingSafety({ assessment, targets, resolvedSql, selStart, selEnd });
+          const pending: PendingSafety = {
+            assessment,
+            targets,
+            preview: hasUpdateOrDelete(targets) ? { status: "loading" } : null,
+            resolvedSql,
+            selStart,
+            selEnd,
+          };
+          setPendingSafety(pending);
+          if (pending.preview) {
+            const show = (preview: DmlPreviewState) =>
+              // 待っている間に閉じた・別の SQL の確認に変わったときは捨てる
+              setPendingSafety((cur) => (cur?.targets === targets ? { ...cur, preview } : cur));
+            api
+              .previewDml({ profileId: activeProfile.id, tabId: activeTab.id, statements: targets })
+              .then((result) => show({ status: "done", result }))
+              .catch((e) => show({ status: "error", message: String(e) }));
+          }
           return;
         }
       }
       executeResolvedBatch(resolvedSql, selStart, selEnd, sess);
     },
-    [activeProfile, activeSession, execMode, sqlDelimiter, executeResolvedBatch, setStatus]
+    [
+      activeProfile,
+      activeSession,
+      activeTab.id,
+      confirmDmlEverywhere,
+      execMode,
+      sqlDelimiter,
+      executeResolvedBatch,
+      setStatus,
+    ]
   );
 
   /** 実行ボタン / ⌘Return / F5 */

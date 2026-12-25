@@ -18,6 +18,8 @@ export interface TreeNodeCallbacks {
   onOpenTableEditor: (profileId: string, table: TableMeta) => void;
   onOpenEr: (profileId: string) => void;
   onOpenContextMenu: (menu: TableContextMenuState) => void;
+  /** テーブル行を押したとき（エディターへのドラッグを始める） */
+  onTablePointerDown: (e: React.PointerEvent, profile: ConnectionProfile, table: TableMeta) => void;
   onHoverTip: (tip: { text: string; x: number; y: number } | null) => void;
   /** ストアド・関数などの定義を新しい SQL タブで開く */
   onOpenSqlInNewTab: (sql: string, title: string, profileId: string) => void;
@@ -72,6 +74,7 @@ export function ConnectionTreeNode({
   onOpenTableEditor,
   onOpenEr,
   onOpenContextMenu,
+  onTablePointerDown,
   onHoverTip,
   onOpenSqlInNewTab,
   rowProps,
@@ -131,6 +134,7 @@ export function ConnectionTreeNode({
         key={`${keyPrefix}:${tbl.schema}.${tbl.name}`}
         className={`tree-table-row ${isSel ? "selected" : ""}`}
         onClick={() => tree.selectTable(prof.id, tbl)}
+        onPointerDown={(e) => onTablePointerDown(e, prof, tbl)}
         onDoubleClick={() => onOpenTableEditor(prof.id, tbl)}
         onContextMenu={(e) => {
           e.preventDefault();

@@ -354,6 +354,8 @@ export interface AppSettings {
   execution: {
     /** 1 文あたりのタイムアウト秒数。0 なら無制限（MySQL / PostgreSQL） */
     timeoutSecs: number;
+    /** 本番以外の接続でも、UPDATE / DELETE の前に対象の行を確認する */
+    confirmDmlEverywhere: boolean;
   };
   updates: {
     /** 起動時に新しいバージョンを確認する */
@@ -361,6 +363,31 @@ export interface AppSettings {
   };
   /** 識別カラー「自動」のときの、環境区分ごとの色 */
   envColors: EnvColors;
+}
+
+/** UPDATE / DELETE の対象になる行を、実行前に調べた結果（1 文分） */
+export interface DmlPreviewItem {
+  /** 実行される文の中で何番目か（0 始まり） */
+  statementIndex: number;
+  kind: "update" | "delete";
+  /** 条件に当たる行数。数えられなかったときは null */
+  count: number | null;
+  /** MySQL の結合を含む文で、件数が結合したあとの行数になっている */
+  joined: boolean;
+  limited: boolean;
+  /** 前にある更新文の結果を含んでいない */
+  afterWrites: boolean;
+  columns: string[];
+  rows: (string | null)[][];
+  changedColumns: string[];
+  /** 確認できなかった理由 */
+  unavailable: string | null;
+}
+
+export interface DmlPreviewResponse {
+  items: DmlPreviewItem[];
+  /** 数が多いため調べなかった UPDATE / DELETE の数 */
+  skipped: number;
 }
 
 /** 「連携を確認」の結果 */

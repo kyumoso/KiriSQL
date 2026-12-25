@@ -39,6 +39,8 @@ import {
   useResultRowLimit,
 } from "../resultRowLimit";
 import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import { moveGridSelection, scrollToShow, type GridSel } from "../gridNav";
+import { MAX_PASTE_CELLS, parseClipboardCells, planPaste } from "../gridPaste";
 import { logicalMapForSql } from "../logicalNames";
 import {
   DEFAULT_EXTRACTOR,
@@ -244,6 +246,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   const [selMode, setSelMode] = useState<SelectionMode>("single");
   const draggingSelRef = useRef<boolean>(false);
   const draggingRowsRef = useRef<boolean>(false);
+  /** Esc で編集をやめたとき、入力欄の onBlur で値を入れないための印 */
+  const cancelEditRef = useRef<boolean>(false);
 
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const msgPreRef = useRef<HTMLPreElement | null>(null);
@@ -712,6 +716,100 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     setEditingCell({ backingRow: bRow, c, draft: curVal ?? "" });
   };
 
+  /** セルが見えるところまでスクロールする（見出しと行番号の列に隠れないように） */
+  const scrollCellIntoView = (vr: number, c: number) => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const headH = el.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+    el.scrollTop = scrollToShow(el.scrollTop, el.clientHeight - headH, vr * rowH, (vr + 1) * rowH);
+    const th = el.querySelectorAll<HTMLElement>("thead th.sortable-th")[c];
+    if (th) {
+      const left = th.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+      // 先頭の列では行番号まで見せる
+      el.scrollLeft = c === 0 ? 0 : scrollToShow(el.scrollLeft, el.clientWidth, left, left + th.offsetWidth);
+    }
+  };
+
+  const selectByKey = (next: GridSel) => {
+    setSelMode(next.r1 === next.r2 && next.c1 === next.c2 ? "single" : "range");
+    setSelRange(next);
+    scrollCellIntoView(next.r2, next.c2);
+  };
+
+  /** Excel などでコピーしたセルを、選択中のセルから右下へ入れる（「反映」を押すまで DB は変わらない） */
+  const handlePaste = async () => {
+    if (!currentSheet) return;
+    if (isReadOnly) {
+      onToast(currentSheet.pinnedId ? "ピン留めした結果には貼り付けできません。" : "保護ロック中のため貼り付けできません。");
+      return;
+    }
+    if (!normSel && visibleBackingRows.length > 0) {
+      onToast("貼り付ける先のセルを選択してください。");
+      return;
+    }
+    let text: string;
+    try {
+      text = await api.readClipboardText();
+    } catch (e) {
+      onToast(String(e));
+      return;
+    }
+    const source = parseClipboardCells(text);
+    if (source.length === 0) {
+      onToast("クリップボードに貼り付けできる文字がありません。");
+      return;
+    }
+    const sel = normSel ?? { rMin: 0, rMax: 0, cMin: 0, cMax: 0 };
+    const isFill = source.length === 1 && source[0].length === 1;
+    const cellCount = isFill
+      ? (sel.rMax - sel.rMin + 1) * (sel.cMax - sel.cMin + 1)
+      : source.reduce((n, r) => n + r.length, 0);
+    if (cellCount > MAX_PASTE_CELLS) {
+      onToast(
+        `一度に貼り付けられるのは ${MAX_PASTE_CELLS.toLocaleString()} セルまでです。多いデータはテーブルの右クリック「CSV / Excel を取り込み」を使ってください。`
+      );
+      return;
+    }
+    const columns = currentSheet.result.columns;
+    const plan = planPaste(source, {
+      ...sel,
+      rowCount: visibleBackingRows.length,
+      columns,
+      logicalNames: columns.map((c) => columnLogicalMap[c.toLowerCase()] ?? ""),
+      numeric: columns.map((_, i) => columnKind(columnTypes?.[i]) === "numeric"),
+    });
+    const nextEdits = { ...edits };
+    const nextInserted = insertedRows.map((r) => [...r]);
+    for (const { row, col, value } of plan.cells) {
+      const b = visibleBackingRows[row];
+      if (b >= rawRowCount) {
+        nextInserted[b - rawRowCount][col] = value;
+        continue;
+      }
+      const key = `${b}:${col}`;
+      if (value === (currentSheet.result.rows[b]?.[col] ?? null)) delete nextEdits[key];
+      else nextEdits[key] = value;
+    }
+    nextInserted.push(...plan.newRows);
+    setEdits(nextEdits);
+    setInsertedRows(nextInserted);
+    const width = Math.max(...source.map((r) => r.length)) - Math.max(0, plan.droppedCols);
+    if (!isFill) {
+      const height = source.length - plan.skippedHeaders;
+      setSelMode(height === 1 && width === 1 ? "single" : "range");
+      setSelRange({ r1: sel.rMin, c1: sel.cMin, r2: sel.rMin + height - 1, c2: sel.cMin + width - 1 });
+    }
+    const pasted = plan.cells.length + plan.newRows.length * width;
+    const notes = [
+      plan.newRows.length > 0 && `新しい行 ${plan.newRows.length.toLocaleString()} 行`,
+      plan.skippedHeaders > 0 && "見出しの行は除きました",
+      plan.droppedCols > 0 && `右にはみ出した ${plan.droppedCols} 列は入れていません`,
+    ].filter(Boolean);
+    onToast(
+      `${pasted.toLocaleString()} セルを貼り付けました${notes.length ? `（${notes.join("、")}）` : ""}。「反映」を押すまでDBは変わりません。`
+    );
+  };
+
   const handleDiscardAllStaged = () => {
     setEdits({});
     setInsertedRows([]);
@@ -1128,9 +1226,13 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       stmts.push(`UPDATE ${qTbl} SET ${setClause} WHERE ${buildWhere(origRow)}${limitSuffix};`);
     }
 
-    const colList = cols.map((c) => quoteIdent(c, engine)).join(", ");
+    const pkLow = new Set(pkCols.map((c) => c.toLowerCase()));
     for (const row of insertedRows) {
-      const vals = row.map((v) => fmtLit(v)).join(", ");
+      // 空の主キーは書かずに DB の採番に任せる（PostgreSQL は NULL を書くとエラーになる）
+      const used = cols.map((_, i) => i).filter((i) => row[i] !== null || !pkLow.has(cols[i].toLowerCase()));
+      const idx = used.length > 0 ? used : cols.map((_, i) => i);
+      const colList = idx.map((i) => quoteIdent(cols[i], engine)).join(", ");
+      const vals = idx.map((i) => fmtLit(row[i])).join(", ");
       stmts.push(`INSERT INTO ${qTbl} (${colList}) VALUES (${vals});`);
     }
 
@@ -1752,7 +1854,17 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             tabIndex={0}
             onKeyDown={(e) => {
               if (editingCell) return;
-              if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "r") {
+              const next = moveGridSelection(
+                selRange,
+                { key: e.key, shift: e.shiftKey, mod: e.metaKey || e.ctrlKey, alt: e.altKey },
+                visibleBackingRows.length,
+                colCount,
+                Math.floor(gridViewH / rowH) - 2
+              );
+              if (next) {
+                e.preventDefault();
+                selectByKey(next);
+              } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "r") {
                 e.preventDefault();
                 setRecordView(true);
               } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -1761,6 +1873,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
               } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
                 e.preventDefault();
                 handleCopyAs(copyFormat);
+              } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") {
+                e.preventDefault();
+                void handlePaste();
               } else if ((e.key === "Enter" || e.key === "F2") && normSel) {
                 e.preventDefault();
                 handleStartEditActiveCell();
@@ -1900,6 +2015,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
                           e.preventDefault();
+                          // 続けてキーボードで操作できるように、表へフォーカスを移す
+                          gridScrollRef.current?.focus({ preventScroll: true });
                           draggingRowsRef.current = true;
                           setSelMode("rows");
                           if (e.shiftKey && selRange) {
@@ -2025,6 +2142,9 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                                 className="inline-cell-input"
                                 value={editingCell.draft}
                                 autoFocus
+                                onFocus={() => {
+                                  cancelEditRef.current = false;
+                                }}
                                 onChange={(e) =>
                                   setEditingCell({
                                     ...editingCell,
@@ -2032,6 +2152,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                                   })
                                 }
                                 onBlur={() => {
+                                  if (cancelEditRef.current) {
+                                    cancelEditRef.current = false;
+                                    return;
+                                  }
                                   const nextVal =
                                     editingCell.draft === ""
                                       ? null
@@ -2040,10 +2164,17 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                                   setEditingCell(null);
                                 }}
                                 onKeyDown={(e) => {
+                                  // 日本語の変換を確定する Enter では編集を終えない
+                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                   if (e.key === "Enter") {
-                                    (e.target as HTMLInputElement).blur();
+                                    // 表へフォーカスを戻すと、この入力欄の onBlur で値が決まる
+                                    e.stopPropagation();
+                                    gridScrollRef.current?.focus({ preventScroll: true });
                                   } else if (e.key === "Escape") {
+                                    e.stopPropagation();
+                                    cancelEditRef.current = true;
                                     setEditingCell(null);
+                                    gridScrollRef.current?.focus({ preventScroll: true });
                                   }
                                 }}
                               />
@@ -2170,6 +2301,15 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             }}
           >
             値のみコピー (ヘッダなし)
+          </button>
+          <button
+            disabled={isReadOnly}
+            onClick={() => {
+              void handlePaste();
+              setCellCtxMenu(null);
+            }}
+          >
+            Excel などから貼り付け (⌘V)
           </button>
           <button
             onClick={() => {

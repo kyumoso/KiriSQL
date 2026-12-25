@@ -1,6 +1,7 @@
 mod column_types;
 mod data_diff;
 mod db;
+mod dml_preview;
 mod export;
 mod main_geometry;
 mod models;
@@ -34,17 +35,37 @@ use tauri::{AppHandle, State};
 /// Excel に罫線やヘッダ色を渡すときはこちらを使う。
 /// OS のクリップボードに書く。Linux (X11/Wayland) では Clipboard を破棄すると内容も消えるので、アプリ終了まで持ち続ける
 fn write_clipboard(payload: result_store::ClipboardPayload) -> Result<(), String> {
+    with_clipboard(|cb| {
+        match payload {
+            result_store::ClipboardPayload::Html { html, text } => cb.set_html(html, Some(text)),
+            result_store::ClipboardPayload::Text(text) => cb.set_text(text),
+        }
+        .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+    })
+}
+
+fn with_clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, String>) -> Result<T, String> {
     static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
     let mut guard = CLIPBOARD.lock().map_err(|_| "クリップボードのロックに失敗しました".to_string())?;
     if guard.is_none() {
         *guard = Some(arboard::Clipboard::new().map_err(|e| format!("クリップボードを開けません: {e}"))?);
     }
-    let cb = guard.as_mut().expect("clipboard initialized above");
-    match payload {
-        result_store::ClipboardPayload::Html { html, text } => cb.set_html(html, Some(text)),
-        result_store::ClipboardPayload::Text(text) => cb.set_text(text),
-    }
-    .map_err(|e| format!("クリップボードへの書き込みに失敗しました: {e}"))
+    f(guard.as_mut().expect("clipboard initialized above"))
+}
+
+/// 結果の表への貼り付け用に、クリップボードの文字を読む（無ければ空文字）。
+/// WebView の navigator.clipboard.readText は macOS で確認の吹き出しが出るため、こちらを使う。
+#[tauri::command]
+async fn read_clipboard_text() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        with_clipboard(|cb| match cb.get_text() {
+            Ok(t) => Ok(t),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(e) => Err(format!("クリップボードを読めませんでした: {e}")),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -227,6 +248,17 @@ async fn execute_sql_batch(
         settings::load_settings().statement_timeout(),
     )
     .await
+}
+
+/// 実行前の確認ダイアログ用に、UPDATE / DELETE の対象になる行の件数と先頭の数行を調べる
+#[tauri::command]
+async fn preview_dml(
+    state: State<'_, AppState>,
+    profile_id: String,
+    tab_id: String,
+    statements: Vec<String>,
+) -> Result<dml_preview::DmlPreviewResponse, String> {
+    dml_preview::preview_dml(&state, &profile_id, &tab_id, &statements).await
 }
 
 /// 実行前の確認ダイアログ用に、これから実行される文だけを返す（実行はしない）
@@ -928,6 +960,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             write_clipboard_html,
+            read_clipboard_text,
             copy_result,
             export_xlsx_stored,
             export_delimited_stored,
@@ -951,6 +984,7 @@ pub fn run() {
             fetch_table_ddl,
             execute_sql_batch,
             resolve_sql_targets,
+            preview_dml,
             list_sql_files_in_dir,
             stat_sql_files,
             execute_sql_files_batch,

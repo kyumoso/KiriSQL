@@ -99,6 +99,11 @@ export const api = {
     selectedEnd: number | null;
     mode: "caret" | "from_caret" | "all" | "procedure";
   }) => invoke<string[]>("resolve_sql_targets", { ...params, ...toBackendSelection(params) }),
+  /** UPDATE / DELETE の対象になる行の件数と先頭の数行を調べる（更新はしない） */
+  previewDml: (params: { profileId: string; tabId: string; statements: string[] }) =>
+    invoke<import("./types").DmlPreviewResponse>("preview_dml", params),
+  /** OS のクリップボードの文字（無ければ空文字） */
+  readClipboardText: () => invoke<string>("read_clipboard_text"),
   listSqlFilesInDir: (dirPath: string) =>
     invoke<SqlFileEntry[]>("list_sql_files_in_dir", { dirPath }),
   statSqlFiles: (paths: string[]) =>

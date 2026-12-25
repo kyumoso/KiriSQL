@@ -526,6 +526,70 @@ where
     Ok((columns, rows))
 }
 
+type TextRows = (Vec<String>, Vec<Vec<Option<String>>>);
+
+/// 実行前の確認などで、少ない行をタブ接続から読む（文字列にして返す）
+pub(crate) async fn read_rows_mysql(conn: &mut MySqlConnection, sql: &str) -> Result<TextRows, String> {
+    let r = stream_rows(&mut *conn, sql, None, MAX_RESULT_BYTES, mysql_cell_to_string)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((r.columns.unwrap_or_default(), r.rows))
+}
+
+/// PostgreSQL のタブ接続から、ユーザーのトランザクションに影響を与えずに読む。
+///
+/// トランザクション中なら SAVEPOINT の中で、そうでなければ読み取り専用のトランザクションの中で読み、
+/// どちらも必ず巻き戻す。読み取りに失敗しても、開いているトランザクションは中断状態にならない。
+pub(crate) async fn read_rows_pg_guarded(
+    conn: &mut PgConnection,
+    sql: &str,
+    timeout: Duration,
+) -> Result<TextRows, String> {
+    // トランザクション中かどうかは SAVEPOINT が通るかで確かめる（外なら 25P01 で失敗するだけ）
+    let in_tx = match sqlx::Executor::execute(&mut *conn, "SAVEPOINT kiri_preview").await {
+        Ok(_) => true,
+        Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("25P01") => false,
+        Err(e) => return Err(e.to_string()),
+    };
+    if !in_tx {
+        sqlx::Executor::execute(&mut *conn, "BEGIN").await.map_err(|e| e.to_string())?;
+    }
+    let guard = format!(
+        "SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout = {}",
+        timeout.as_millis()
+    );
+    let result = match sqlx::Executor::execute(&mut *conn, guard.as_str()).await {
+        Ok(_) => stream_rows(&mut *conn, sql, None, MAX_RESULT_BYTES, pg_cell_to_string).await,
+        Err(e) => Err(e),
+    };
+    let undo = if in_tx {
+        "ROLLBACK TO SAVEPOINT kiri_preview; RELEASE SAVEPOINT kiri_preview"
+    } else {
+        "ROLLBACK"
+    };
+    sqlx::Executor::execute(&mut *conn, undo).await.map_err(|e| e.to_string())?;
+    let r = result.map_err(|e| e.to_string())?;
+    Ok((r.columns.unwrap_or_default(), r.rows))
+}
+
+/// SQLite から読む。`timeout` を過ぎたら読むのをやめてエラーにする
+pub(crate) fn read_rows_sqlite_timeout(conn: &SqliteConn, sql: &str, timeout: Duration) -> Result<TextRows, String> {
+    let interrupt = conn.get_interrupt_handle();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let watcher = std::thread::spawn(move || {
+        if wait.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            interrupt.interrupt();
+        }
+    });
+    let r = execute_single_sqlite(conn, sql, None);
+    drop(done);
+    let _ = watcher.join();
+    if r.is_error {
+        return Err(r.status_message);
+    }
+    Ok((r.columns, std::sync::Arc::try_unwrap(r.rows.0).unwrap_or_else(|a| (*a).clone())))
+}
+
 /// read_whole_query_on_tab が中止されたときのエラー文言
 pub(crate) const CANCELLED_MSG: &str = "中止しました";
 
@@ -2331,7 +2395,7 @@ async fn remember_tab_server_id(sess_arc: &Arc<AsyncMutex<ActiveSession>>, tab_i
     }
 }
 
-async fn get_or_open_tab_mysql(
+pub(crate) async fn get_or_open_tab_mysql(
     sess_arc: &Arc<AsyncMutex<ActiveSession>>,
     tab_id: &str,
 ) -> Result<Arc<AsyncMutex<PinnedMysqlConn>>, String> {
@@ -2400,7 +2464,7 @@ async fn open_fresh_tab_pg_conn(
     Ok(conn)
 }
 
-async fn get_or_open_tab_pg(
+pub(crate) async fn get_or_open_tab_pg(
     sess_arc: &Arc<AsyncMutex<ActiveSession>>,
     tab_id: &str,
 ) -> Result<Arc<AsyncMutex<PinnedPgConn>>, String> {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import type React from "react";
 import { FolderPlus, PanelLeft, Search } from "lucide-react";
 import { useConnections } from "../../context/ConnectionsContext";
@@ -11,8 +11,14 @@ import { FolderNameInput, FolderRow } from "./FolderRow";
 import { ConnDragGhost } from "./ConnDragGhost";
 import { useConnectionDrag } from "../../hooks/useConnectionDrag";
 import { ObjectInspector } from "./ObjectInspector";
+import { DropChoiceMenu, NameDragGhost } from "./NameDropLayer";
+import { useEditorNameDrag } from "../../hooks/useEditorNameDrag";
+import { identForSql, tableDropChoices, type DropChoice } from "../../dropSql";
+import { api } from "../../api";
+import type { SqlEditorHandle } from "../SqlEditorPane";
+import type { TableMeta } from "../../types";
 
-interface Props extends Omit<TreeNodeCallbacks, "onHoverTip"> {
+interface Props extends Omit<TreeNodeCallbacks, "onHoverTip" | "onTablePointerDown"> {
   width: number;
   tree: SchemaTreeState;
   onHide: () => void;
@@ -20,6 +26,9 @@ interface Props extends Omit<TreeNodeCallbacks, "onHoverTip"> {
   onOpenTableSearch: () => void;
   onOpenConnections: () => void;
   onInsertColumn: (name: string) => void;
+  /** テーブル名・カラム名のドラッグ先になる SQLエディター */
+  editorRef: RefObject<SqlEditorHandle | null>;
+  onToast: (msg: string) => void;
   /** 指定した接続を選んだ状態で .kiri 書き出しダイアログを開く */
   onExportProfiles: (profileIds: string[]) => void;
 }
@@ -37,10 +46,12 @@ export function DatabaseSidebar({
   onOpenTableSearch,
   onOpenConnections,
   onInsertColumn,
+  editorRef,
+  onToast,
   onExportProfiles,
   ...nodeCallbacks
 }: Props) {
-  const { profiles, connectedProfiles } = useConnections();
+  const { profiles, connectedProfiles, sessions } = useConnections();
   const { order, collapsed } = useFolderView();
   const folderActions = useConnectionFolderActions();
   // テーブル行にマウスを乗せたときの論理名ツールチップ
@@ -54,6 +65,59 @@ export function DatabaseSidebar({
     () => displayList,
     (id, folder, beforeId) => void folderActions.moveProfile(id, folder, beforeId)
   );
+
+  // ---- テーブル名・カラム名を SQLエディターへドラッグ ----
+  const nameDrag = useEditorNameDrag(editorRef);
+  const [dropMenu, setDropMenu] = useState<{
+    x: number;
+    y: number;
+    pos: number;
+    profileId: string;
+    table: TableMeta;
+    choices: DropChoice[];
+  } | null>(null);
+  const closeDropMenu = useCallback(() => setDropMenu(null), []);
+
+  const startTableDrag = (e: React.PointerEvent, prof: ConnectionProfile, table: TableMeta) =>
+    nameDrag.begin(e, table.name, (point, x, y) => {
+      setHoverTip(null);
+      const activeSchema = sessions[prof.id]?.activeSchema ?? "";
+      setDropMenu({
+        x,
+        y,
+        pos: point.pos,
+        profileId: prof.id,
+        table,
+        choices: tableDropChoices(table, prof.engine, activeSchema),
+      });
+    });
+
+  const startColumnDrag = (e: React.PointerEvent, name: string) => {
+    const engine = profiles.find((p) => p.id === tree.selectedTable?.profileId)?.engine ?? "mysql";
+    nameDrag.begin(e, name, (point) => editorRef.current?.insertAt(point.pos, identForSql(name, engine)));
+  };
+
+  const pickDropChoice = async (choice: DropChoice) => {
+    if (!dropMenu) return;
+    const { pos, profileId, table } = dropMenu;
+    setDropMenu(null);
+    if (choice.text !== null) {
+      editorRef.current?.insertAt(pos, choice.text);
+      return;
+    }
+    const before = editorRef.current?.getText();
+    try {
+      const ddl = await api.fetchTableDdl(profileId, table.schema, table.name);
+      // 読んでいる間に書き換わると位置がずれるので、そのときは差し込まない
+      if (editorRef.current?.getText() !== before) {
+        onToast("定義を読んでいる間にSQLが変わったため、差し込みませんでした。もう一度ドラッグしてください。");
+        return;
+      }
+      editorRef.current?.insertAt(pos, `${ddl.trimEnd()}\n`);
+    } catch (e) {
+      onToast(`定義を取得できませんでした: ${String(e)}`);
+    }
+  };
 
   // メニューの外を押したら閉じる
   useEffect(() => {
@@ -73,6 +137,7 @@ export function DatabaseSidebar({
       profile={prof}
       tree={tree}
       onHoverTip={setHoverTip}
+      onTablePointerDown={startTableDrag}
       dragMark={dnd.connMark(prof.id)}
       rowProps={{
         ...dnd.connProps(prof),
@@ -175,10 +240,22 @@ export function DatabaseSidebar({
           </div>
         </div>
 
-        {tree.inspectorVisible && <ObjectInspector tree={tree} onInsertColumn={onInsertColumn} />}
+        {tree.inspectorVisible && (
+          <ObjectInspector tree={tree} onInsertColumn={onInsertColumn} onColumnPointerDown={startColumnDrag} />
+        )}
       </aside>
       <div className="v-splitter" onMouseDown={onStartResize} />
       <ConnDragGhost drag={dnd.drag} />
+      <NameDragGhost drag={nameDrag.drag} />
+      {dropMenu && (
+        <DropChoiceMenu
+          x={dropMenu.x}
+          y={dropMenu.y}
+          choices={dropMenu.choices}
+          onPick={(c) => void pickDropChoice(c)}
+          onClose={closeDropMenu}
+        />
+      )}
 
       {menu && (
         <div
