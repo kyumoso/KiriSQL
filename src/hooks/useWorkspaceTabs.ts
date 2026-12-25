@@ -57,6 +57,8 @@ export function useWorkspaceTabs() {
   const [tabs, setTabs] = useState<SqlTabDoc[]>(() => loadInitialTabs());
   const [activeTabId, setActiveTabId] = useState<string>("");
   const tabSeqRef = useRef<number>(tabs.length);
+  /** 同じ条件をもう一度開いたときも読み直せるよう、開くたびに増やす番号 */
+  const filterSeqRef = useRef<number>(0);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -112,8 +114,13 @@ export function useWorkspaceTabs() {
     setActiveTabId(t.id);
   }, []);
 
-  /** テーブルエディタのタブを開く（同じテーブルが開いていればそれを選ぶ） */
-  const openTableTab = (profileId: string, tbl: TableMeta) => {
+  /**
+   * テーブルエディタのタブを開く（同じテーブルが開いていればそれを選ぶ）。
+   * where を渡すと、その条件で絞り込んだ状態にする
+   */
+  const openTableTab = (profileId: string, tbl: TableMeta, where?: string) => {
+    filterSeqRef.current += 1;
+    const tableFilter = where ? { where, seq: filterSeqRef.current } : undefined;
     const existing = tabs.find(
       (t) =>
         t.kind === "table" &&
@@ -122,12 +129,15 @@ export function useWorkspaceTabs() {
         t.tableMeta?.schema === tbl.schema
     );
     if (existing) {
+      // 条件なしで開き直したら、前に付けた絞り込みは外す
+      if (tableFilter || existing.tableFilter) patchTab(existing.id, { tableFilter });
       setActiveTabId(existing.id);
       return;
     }
     const newTab: SqlTabDoc = {
       id: crypto.randomUUID(),
       kind: "table",
+      tableFilter,
       title: tbl.schema && tbl.schema !== "main" ? `${tbl.schema}.${tbl.name}` : tbl.name,
       sql: "",
       tableMeta: tbl,

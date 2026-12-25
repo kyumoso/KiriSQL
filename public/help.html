@@ -552,7 +552,7 @@ kbd {
   </section>
 
   <!-- 3. SQL Editor, Autocomplete, Bind & EXPLAIN -->
-  <section id="editor" class="guide-sec" data-keywords="SQLエディタ 補完 オートコンプリート スニペット よく使うSQL テンプレート Ctrl+Space Tab JOIN ON 論理名 バインド変数 EXPLAIN 実行計画 SQL整形 比較実行 履歴">
+  <section id="editor" class="guide-sec" data-keywords="SQLエディタ 補完 オートコンプリート スニペット よく使うSQL テンプレート Ctrl+Space Tab JOIN ON 論理名 バインド変数 擬似命令 A5M2 DataTitle SetParameter EXPLAIN 実行計画 SQL整形 比較実行 履歴 検索">
     <h2><span class="sec-num">3</span> SQLエディタ・高度な補完・実行計画</h2>
     <p class="sec-lead">テーブル・カラム物理名だけでなく日本語の論理名や外部キー関係を理解するインテリジェント補完と、実務向けの分析機能を搭載しています。</p>
 
@@ -561,6 +561,8 @@ kbd {
       <div class="legend-item"><strong>補完候補の操作 (<kbd>Tab</kbd> / <kbd>⇧Tab</kbd> / <kbd>Enter</kbd>)</strong><kbd>Tab</kbd> で次の候補へ移動（候補が1件のみなら即確定）、<kbd>⇧Tab</kbd> で前の候補へ移動、<kbd>Enter</kbd> で確定します。日本語論理名やスネークケース頭文字での絞り込みにも対応します。</div>
       <div class="legend-item"><strong>よく使うSQL (スニペット) (<kbd>⌘J</kbd> / <kbd>⇧⌘J</kbd>)</strong>エディタで SQL を選択して <kbd>⇧⌘J</kbd>（未選択なら全体）で名前を付けて保存できます。保存したスニペットは補完候補に ★ 付きで出るので、名前やメモの一部を入力して <kbd>Enter</kbd> で挿入できます。<kbd>⌘J</kbd> の一覧では検索・編集・削除・新規タブで開くができます。SQL 内に <code>${テーブル}</code> のように書くと、挿入後に <kbd>Tab</kbd> で順に入力欄を移動できます。</div>
       <div class="legend-item"><strong>バインド変数 (<code class="param">:param</code> / <code class="param">@param</code>)</strong>SQL 内にバインド変数が含まれる場合、実行時に入力モーダルが自動で開き、文字列・数値/生SQL・NULL を指定して実行できます（直前の入力値を記憶）。</div>
+      <div class="legend-item"><strong>A5:SQL Mk-2 の擬似命令</strong>SQL の前のコメントに書いた A5M2 の擬似命令を読み取ります。<code>--*DataTitle '受注一覧'</code> で結果タブと Excel シートの名前、<code>--*Captions '注文番号' '顧客名'</code>・<code>--*CaptionList 'ORDER_NO=注文番号'</code>・<code>--*CaptionFromComment</code>（各列の後ろのコメントを使う）で列の見出し、<code>--*SetParameter id 100 Integer</code> でバインド変数の値を指定できます。<code>--*ShowParameterWindow</code> を付けると、値を入れた状態の入力画面が出ます。効くのは書いた文の中だけです。<code>Replace</code>・<code>BackupToTempTable</code>・<code>RestoreFromTempTable</code> には対応しておらず、付いている SQL は実行せずに知らせます。</div>
+      <div class="legend-item"><strong>SQL履歴の検索</strong>ツールバーの「SQL履歴」では、空白区切りの語句（すべてを含むもの）・接続・エラーのみで絞り込めます。履歴は直近 300 件です。</div>
       <div class="legend-item"><strong>EXPLAIN 実行計画 (<kbd>⌘E</kbd>)</strong>エディタツールバーの「実行計画」から実行計画を取得し、結果ペインの専用「実行計画」タブでフルテーブルスキャン（赤）や Filesort（橙）をバッジで強調表示します。</div>
       <div class="legend-item"><strong>実行モード切替</strong>実行ボタン右のプルダウンから「キャレット位置」「キャレット位置以降」「先頭からすべて」「プロシージャ (全体)」を切り替えられます。</div>
       <div class="legend-item"><strong>SQLの比較実行 (処理前 / 処理後)</strong>同一 SQL の実行結果をスナップショット比較し、更新処理前後の差分をセル単位でハイライト確認できます。</div>
@@ -600,6 +602,7 @@ kbd {
     <div class="legend">
       <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、変更があるときに出る「反映 N件」で一括コミット、「取消」で全破棄します。表示は「表 / 縦 / グラフ」で切り替え、ファイル保存は「保存▾」（Excel / CSV / TSV）から行えます。</div>
       <div class="legend-item"><strong><span class="pin green">2</span> ソート・選択・範囲集計</strong>カラムヘッダ押下で昇順→降順→解除ソート。左上 <code>No</code> クリックまたは <kbd>⌘A</kbd> で全選択、行番号ドラッグで行選択、<code>Shift+ヘッダクリック</code> で列選択。ドラッグ選択時は合計・平均・最小・最大を自動集計します。</div>
+      <div class="legend-item"><strong>つながる行を開く（外部キー）</strong>結果のセルを右クリックすると、その列が外部キーなら「参照先の行を開く」、他のテーブルから参照されている列なら「参照元の行を開く」が出ます。選ぶと、相手のテーブルを条件付きで開きます。外部キー制約が無くても、列名から相手を推定できるときは「推定」と付けて出します。</div>
       <div class="legend-item"><strong>レコードビュー（縦表示）</strong>行番号をダブルクリック、または結果ツールバーの「縦」 / <kbd>⇧⌘R</kbd> で、選んだ行を「列名・論理名・型・値」の縦並びで表示します。<kbd>↑</kbd><kbd>↓</kbd> で前後の行へ移動、列名・値での絞り込みや NULL 列を隠すこともできます。複数行を選んでいると最大 20 行を横に並べ、値が違う列を色付けして比較できます。</div>
       <div class="legend-item"><strong>結果のピン留め・比較</strong>結果ツールバーのピンで、いまの結果をタブに残せます（SQL を流し直しても消えず、読み取り専用。1 タブ 5 件まで・アプリを閉じると消えます）。比較ボタンで、ピンといまの結果を照合キー（主キーや id 列、または行の順番）で突き合わせ、変更・追加・削除された行を色分けして表示します。更新処理の前後確認に便利です。</div>
       <div class="legend-item"><strong>結果のグラフ</strong>結果ツールバーの「グラフ」で、結果を棒グラフ・折れ線で表示します。X 軸の列と値（数値の列、最大 8 列）を選べ、日付らしい列は折れ線で始まります。同じ X の行は合計して表示、マウスを乗せると値を表示、「SVG保存」で画像として保存できます。</div>

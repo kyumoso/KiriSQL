@@ -17,7 +17,7 @@ export interface SqlSafetyAssessment {
  * Strip SQL string literals, quoted identifiers, and comments (replacing with spaces
  * while keeping exact UTF-16 string length / index alignment).
  */
-function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
+export function stripLiteralsAndComments(sql: string, engine: DbEngine = "mysql"): string {
   const chars = sql.split("");
   let i = 0;
   const n = chars.length;
@@ -153,40 +153,38 @@ export interface BindSubstitution {
   mapOffset: (offset: number) => number;
 }
 
-/** Substitute bind variables safely outside string literals & comments. */
-export function substituteBindParameters(
-  sql: string,
-  values: Record<string, BindInputValue>,
-  engine: DbEngine
-): BindSubstitution {
+/** 文字列・コメントの外にあるバインド変数の位置（出てくる順） */
+export function findBindTokens(sql: string, engine: DbEngine): { token: string; start: number; end: number }[] {
   const cleaned = stripLiteralsAndComments(sql, engine);
   const re =
     engine === "mysql"
       ? /(^|[^:@A-Za-z0-9_])(:)([A-Za-z_][A-Za-z0-9_]*)/g
       : /(^|[^:@A-Za-z0-9_])([:@])([A-Za-z_][A-Za-z0-9_]*)/g;
-  const replacements: { start: number; end: number; text: string }[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(cleaned)) !== null) {
+  return Array.from(cleaned.matchAll(re), (m) => {
     const token = `${m[2]}${m[3]}`;
-    const entry = values[token];
-    if (!entry) continue;
     const start = m.index + m[1].length;
-    const end = start + token.length;
-    let formatted: string;
-    if (entry.isNull) {
-      formatted = "NULL";
-    } else if (entry.isRaw) {
-      formatted = entry.value;
-    } else {
-      formatted = escapeSqlStringLiteral(entry.value, engine);
-    }
-    replacements.push({ start, end, text: formatted });
+    return { token, start, end: start + token.length };
+  });
+}
+
+/** SQL に書き込む形にした値 */
+export function bindLiteral(entry: BindInputValue, engine: DbEngine): string {
+  if (entry.isNull) return "NULL";
+  return entry.isRaw ? entry.value : escapeSqlStringLiteral(entry.value, engine);
+}
+
+/** 重ならない範囲（出てくる順）をまとめて置き換える */
+export function replaceRanges(
+  sql: string,
+  replacements: { start: number; end: number; text: string }[]
+): BindSubstitution {
+  let out = "";
+  let last = 0;
+  for (const r of replacements) {
+    out += sql.slice(last, r.start) + r.text;
+    last = r.end;
   }
-  let out = sql;
-  for (let i = replacements.length - 1; i >= 0; i--) {
-    const r = replacements[i];
-    out = out.slice(0, r.start) + r.text + out.slice(r.end);
-  }
+  out += sql.slice(last);
   const mapOffset = (offset: number) => {
     let shift = 0;
     for (const r of replacements) {
@@ -198,6 +196,18 @@ export function substituteBindParameters(
     return offset + shift;
   };
   return { sql: out, mapOffset };
+}
+
+/** Substitute bind variables safely outside string literals & comments. */
+export function substituteBindParameters(
+  sql: string,
+  values: Record<string, BindInputValue>,
+  engine: DbEngine
+): BindSubstitution {
+  const replacements = findBindTokens(sql, engine)
+    .filter((t) => values[t.token])
+    .map((t) => ({ start: t.start, end: t.end, text: bindLiteral(values[t.token], engine) }));
+  return replaceRanges(sql, replacements);
 }
 
 /** Split cleaned SQL respecting `DELIMITER <tok>` directives. */

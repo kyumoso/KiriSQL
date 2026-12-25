@@ -189,9 +189,9 @@ const Workspace: React.FC = () => {
       filePath,
     });
 
-  const openTableEditor = (profileId: string, tbl: TableMeta) => {
+  const openTableEditor = (profileId: string, tbl: TableMeta, where?: string) => {
     tree.addRecentTable(profileId, tbl.name);
-    tabs.openTableTab(profileId, tbl);
+    tabs.openTableTab(profileId, tbl, where);
   };
 
   const openSelectTab = (profileId: string, tbl: TableMeta) => {
@@ -443,6 +443,8 @@ const Workspace: React.FC = () => {
                 );
                 if (found) openTableEditor(activeProfile.id, found);
               }}
+              onOpenRelatedRows={(tbl, where) => openTableEditor(activeProfile.id, tbl, where)}
+              initialFilter={activeTab.tableFilter}
             />
           ) : (
             <>
@@ -545,6 +547,8 @@ const Workspace: React.FC = () => {
                     onReloadCurrentQuery={exec.execute}
                     pinnedResults={activeTab.pinnedResults ?? []}
                     onPinnedChange={(next) => updateActiveTab({ pinnedResults: next })}
+                    onOpenRelatedRows={(tbl, where) => activeProfile && openTableEditor(activeProfile.id, tbl, where)}
+                    activeSchema={activeSession?.activeSchema}
                   />
                   )}
                 </div>
@@ -750,6 +754,7 @@ const Workspace: React.FC = () => {
           items={historyItems}
           onClose={() => modals.closeModal("history")}
           onOpenSql={(sql) => openSqlTab(sql)}
+          onToast={setStatus}
         />
       )}
 
