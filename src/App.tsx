@@ -537,6 +537,7 @@ const Workspace: React.FC = () => {
                     columnLogicalMap={columnLogicalMap}
                     engine={activeProfile?.engine ?? "mysql"}
                     profileId={activeProfile?.id ?? null}
+                    tabId={activeTab.id}
                     connectionName={activeProfile?.name ?? null}
                     isReadOnly={activeReadOnly}
                     tables={activeSession?.tables ?? []}
@@ -545,7 +546,7 @@ const Workspace: React.FC = () => {
                     onRollbackTx={() => exec.runTxCommand("ROLLBACK;")}
                     onCancelExecution={exec.cancelExecution}
                     onToast={setStatus}
-                    onReloadCurrentQuery={exec.execute}
+                    onReloadCurrentQuery={exec.refetchResult}
                     pinnedResults={activeTab.pinnedResults ?? []}
                     onPinnedChange={(next) => updateActiveTab({ pinnedResults: next })}
                   />

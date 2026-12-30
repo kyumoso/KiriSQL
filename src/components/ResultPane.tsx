@@ -38,9 +38,10 @@ import {
   RESULT_ROW_LIMIT_CHOICES,
   useResultRowLimit,
 } from "../resultRowLimit";
-import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent, quoteQualifiedTable } from "../excelClipboard";
+import { copyGridForExcel, escapeSqlStringLiteral, quoteIdent } from "../excelClipboard";
 import { moveGridSelection, scrollToShow, type GridSel } from "../gridNav";
 import { MAX_PASTE_CELLS, parseClipboardCells, planPaste } from "../gridPaste";
+import { resultEditability } from "../resultEdit";
 import { logicalMapForSql } from "../logicalNames";
 import {
   DEFAULT_EXTRACTOR,
@@ -66,6 +67,7 @@ import type {
   DbEngine,
   ExplainResult,
   QueryResult,
+  ResultEditStatement,
   SqlProgressEvent,
   TableMeta,
   XlsxSheetInput,
@@ -84,6 +86,15 @@ type SelectionMode = "single" | "range" | "rows" | "columns" | "all";
 const VIRTUALIZE_THRESHOLD = 300;
 /** 仮想スクロール時に画面外の前後へ余分に描画する行数 */
 const ROW_OVERSCAN = 30;
+
+/** まだ DB に反映していない編集 */
+interface StagedEdits {
+  /** "行:列" → 新しい値 */
+  edits: Record<string, string | null>;
+  insertedRows: (string | null)[][];
+  deletedRows: number[];
+}
+const NO_STAGED: StagedEdits = { edits: {}, insertedRows: [], deletedRows: [] };
 
 export interface BatchStatusMeta {
   totalStatements: number;
@@ -113,6 +124,8 @@ interface ResultPaneProps {
   columnLogicalMap: Record<string, string>;
   engine: DbEngine;
   profileId: string | null;
+  /** この結果を取り出したタブ。編集の反映も同じタブの接続で行う */
+  tabId: string;
   /** 接続名 (ユーザーが付けたプロファイル名)。Excel 出力の初期ファイル名に使う */
   connectionName?: string | null;
   isReadOnly: boolean;
@@ -126,7 +139,8 @@ interface ResultPaneProps {
   onRollbackTx?: () => void;
   onCancelExecution?: () => void;
   onToast: (msg: string) => void;
-  onReloadCurrentQuery: () => void;
+  /** 反映したあと、渡した結果を取り直す */
+  onReloadCurrentQuery: (item: BatchStatementItem) => Promise<void>;
   /** このタブでピン留めした結果（再実行しても残る） */
   pinnedResults?: PinnedResult[];
   onPinnedChange?: (next: PinnedResult[]) => void;
@@ -140,6 +154,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   columnLogicalMap: globalColumnLogicalMap,
   engine,
   profileId,
+  tabId,
   connectionName = null,
   isReadOnly: connReadOnly,
   tables,
@@ -166,6 +181,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
           preview: b.preview,
           result: b.result,
           resultId: b.resultId as string | undefined,
+          item: b as BatchStatementItem | undefined,
           pinnedId: undefined as string | undefined,
         })),
     [batch]
@@ -180,6 +196,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         preview: p.sql.slice(0, 200),
         result: p.result,
         resultId: undefined as string | undefined,
+        item: undefined as BatchStatementItem | undefined,
         pinnedId: p.id as string | undefined,
       })),
     ],
@@ -221,9 +238,21 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   } | null>(null);
 
   // Staged DML state
-  const [edits, setEdits] = useState<Record<string, string | null>>({});
-  const [insertedRows, setInsertedRows] = useState<(string | null)[][]>([]);
-  const [deletedRows, setDeletedRows] = useState<number[]>([]);
+  // 結果タブごとに持つ（共有すると、結果1 の編集が結果2 の同じ位置のセルに化けて別テーブルへ反映されてしまう）
+  const [stagedBySheet, setStagedBySheet] = useState<Record<number, StagedEdits>>({});
+  const { edits, insertedRows, deletedRows } = stagedBySheet[activeTab] ?? NO_STAGED;
+  const patchStaged = <K extends keyof StagedEdits>(key: K, u: React.SetStateAction<StagedEdits[K]>) =>
+    setStagedBySheet((prev) => {
+      const cur = prev[activeTab] ?? NO_STAGED;
+      const value = typeof u === "function" ? (u as (p: StagedEdits[K]) => StagedEdits[K])(cur[key]) : u;
+      return { ...prev, [activeTab]: { ...cur, [key]: value } };
+    });
+  const setEdits = (u: React.SetStateAction<StagedEdits["edits"]>) => patchStaged("edits", u);
+  const setInsertedRows = (u: React.SetStateAction<StagedEdits["insertedRows"]>) => patchStaged("insertedRows", u);
+  const setDeletedRows = (u: React.SetStateAction<StagedEdits["deletedRows"]>) => patchStaged("deletedRows", u);
+  const [committing, setCommitting] = useState<boolean>(false);
+  /** 反映後の取り直し中に見ていた結果タブ。取り直しで 1 つ目のタブやメッセージへ飛ばないための印 */
+  const keepTabRef = useRef<number | null>(null);
   const [editingCell, setEditingCell] = useState<{
     backingRow: number;
     c: number;
@@ -262,15 +291,22 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   );
 
   useEffect(() => {
-    if (progress && !progress.done) {
+    if (progress && !progress.done && keepTabRef.current === null) {
       setActiveTab(sheets.length);
     }
   }, [progress?.done, sheets.length]);
 
   useEffect(() => {
-    setEdits({});
-    setInsertedRows([]);
-    setDeletedRows([]);
+    const keep = keepTabRef.current;
+    keepTabRef.current = null;
+    if (keep !== null) {
+      // 反映した結果だけを取り直した。ほかの結果タブの編集途中の内容と、見ていた場所は残す
+      setStagedBySheet(({ [keep]: _applied, ...rest }) => rest);
+      setEditingCell(null);
+      setActiveTab(keep);
+      return;
+    }
+    setStagedBySheet({});
     setEditingCell(null);
     setSelRange(null);
     setSelMode("single");
@@ -344,8 +380,23 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     () => logicalMapForSql(tables, currentSheet?.sql, globalColumnLogicalMap),
     [tables, currentSheet?.sql, globalColumnLogicalMap]
   );
-  // ピン留めした結果は編集しない
-  const isReadOnly = connReadOnly || !!currentSheet?.pinnedId;
+  /** 1 テーブルの全列をそのまま取った結果か（結合・一部の列・集計などは編集させない） */
+  const editability = useMemo(
+    () =>
+      currentSheet?.item
+        ? resultEditability(currentSheet.sql, currentSheet.result, tables, currentSheet.item.schema, engine)
+        : null,
+    [currentSheet, tables, engine]
+  );
+  /** 編集できない理由（編集できるときは null） */
+  const editBlock = connReadOnly
+    ? "保護ロック中のため編集できません。"
+    : currentSheet?.pinnedId
+      ? "ピン留めした結果は編集できません。"
+      : editability && !editability.editable
+        ? editability.detail
+        : null;
+  const isReadOnly = editBlock !== null;
 
   // ---- ピン留めと比較 ----
   const compareSources: CompareSource[] = useMemo(
@@ -647,8 +698,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
   const handleAddRow = () => {
     if (!currentSheet) return;
-    if (isReadOnly) {
-      onToast("保護ロック中のため行追加できません。");
+    if (editBlock) {
+      onToast(editBlock);
       return;
     }
     const newRow = currentSheet.result.columns.map(() => null);
@@ -663,8 +714,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
   const handleDeleteRowToggle = () => {
     if (!currentSheet) return;
-    if (isReadOnly) {
-      onToast("保護ロック中のため行削除できません。");
+    if (editBlock) {
+      onToast(editBlock);
       return;
     }
     if (!normSel) {
@@ -704,8 +755,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
 
   const handleStartEditActiveCell = () => {
     if (!currentSheet) return;
-    if (isReadOnly) {
-      onToast("保護ロック中のためセル編集できません。");
+    if (editBlock) {
+      onToast(editBlock);
       return;
     }
     const vr = selRange ? selRange.r2 : 0;
@@ -739,8 +790,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
   /** Excel などでコピーしたセルを、選択中のセルから右下へ入れる（「反映」を押すまで DB は変わらない） */
   const handlePaste = async () => {
     if (!currentSheet) return;
-    if (isReadOnly) {
-      onToast(currentSheet.pinnedId ? "ピン留めした結果には貼り付けできません。" : "保護ロック中のため貼り付けできません。");
+    if (editBlock) {
+      onToast(editBlock);
       return;
     }
     if (!normSel && visibleBackingRows.length > 0) {
@@ -1147,20 +1198,11 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
     Object.keys(edits).length + insertedRows.length + deletedRows.length;
 
   const handleCommitEdits = async () => {
-    if (!currentSheet || !profileId || isReadOnly || stagedCount === 0) return;
-    const tableName = inferTargetTable(currentSheet.sql);
-    if (!tableName) {
-      onToast("更新対象テーブルを特定できませんでした。");
-      return;
-    }
-    const meta = tables.find(
-      (t) =>
-        t.name.toLowerCase() === tableName.toLowerCase() ||
-        `${t.schema}.${t.name}`.toLowerCase() === tableName.toLowerCase()
-    );
-    const pkCols = meta
-      ? meta.columns.filter((c) => c.isPrimaryKey).map((c) => c.name)
-      : [];
+    if (!currentSheet?.item || !profileId || isReadOnly || committing || stagedCount === 0) return;
+    if (!editability?.editable) return;
+    const item = currentSheet.item;
+    const meta = editability.table;
+    const pkCols = meta.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
     const cols = currentSheet.result.columns;
 
     const fmtLit = (v: string | null) => {
@@ -1187,25 +1229,18 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
         .join(" AND ");
     };
 
-    const stmts: string[] = [];
-    const qTbl = quoteQualifiedTable(tableName, engine);
+    const stmts: ResultEditStatement[] = [];
+    // 実行後にタブの DB を切り替えていても同じテーブルへ書くよう、必ず DB / スキーマ付きで指定する
+    const qTbl = `${quoteIdent(meta.schema, engine)}.${quoteIdent(meta.name, engine)}`;
     const deletedSet = new Set(deletedRows);
-    const hasPk = pkCols.length > 0;
-    const limitSuffix = !hasPk && engine === "mysql" ? " LIMIT 1" : "";
-
-    if (!hasPk && (deletedRows.length > 0 || Object.keys(edits).length > 0)) {
-      if (engine !== "mysql") {
-        const ok = window.confirm(
-          `テーブル「${tableName}」には主キーが定義されていないため、全列が同じ値の重複行が存在するとすべて同時に更新・削除されます。\n続行してもよろしいですか？`
-        );
-        if (!ok) return;
-      }
-    }
+    // 主キーが無いテーブルでは全列の値で行を探す。同じ値の行が複数あると、MySQL は 1 行だけ更新し、
+    // ほかの DB では「1 行に絞れない」として取り消される
+    const limitSuffix = pkCols.length === 0 && engine === "mysql" ? " LIMIT 1" : "";
 
     for (const ri of deletedRows) {
       const origRow = currentSheet.result.rows[ri];
       if (!origRow) continue;
-      stmts.push(`DELETE FROM ${qTbl} WHERE ${buildWhere(origRow)}${limitSuffix};`);
+      stmts.push({ sql: `DELETE FROM ${qTbl} WHERE ${buildWhere(origRow)}${limitSuffix};`, expectOneRow: true });
     }
 
     const byRow = new Map<number, { colIdx: number; val: string | null }[]>();
@@ -1223,7 +1258,10 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       const setClause = changes
         .map((ch) => `${quoteIdent(cols[ch.colIdx], engine)} = ${fmtLit(ch.val)}`)
         .join(", ");
-      stmts.push(`UPDATE ${qTbl} SET ${setClause} WHERE ${buildWhere(origRow)}${limitSuffix};`);
+      stmts.push({
+        sql: `UPDATE ${qTbl} SET ${setClause} WHERE ${buildWhere(origRow)}${limitSuffix};`,
+        expectOneRow: true,
+      });
     }
 
     const pkLow = new Set(pkCols.map((c) => c.toLowerCase()));
@@ -1233,20 +1271,30 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
       const idx = used.length > 0 ? used : cols.map((_, i) => i);
       const colList = idx.map((i) => quoteIdent(cols[i], engine)).join(", ");
       const vals = idx.map((i) => fmtLit(row[i])).join(", ");
-      stmts.push(`INSERT INTO ${qTbl} (${colList}) VALUES (${vals});`);
+      stmts.push({ sql: `INSERT INTO ${qTbl} (${colList}) VALUES (${vals});`, expectOneRow: false });
     }
 
     if (stmts.length === 0) return;
 
+    setCommitting(true);
     try {
-      const n = await api.executeDmlBatch(profileId, stmts);
-      setEdits({});
-      setInsertedRows([]);
-      setDeletedRows([]);
-      onToast(`${n} 件の変更をコミットしました。`);
-      onReloadCurrentQuery();
+      const res = await api.applyResultEdits(profileId, tabId, stmts);
+      const done = res.inTransaction
+        ? `${res.applied} 件の変更を反映しました。このタブはトランザクション中のため、COMMIT するまで確定しません。`
+        : `${res.applied} 件の変更をコミットしました。`;
+      keepTabRef.current = activeTab;
+      try {
+        await onReloadCurrentQuery(item);
+        onToast(done);
+      } catch (e) {
+        keepTabRef.current = null;
+        setStagedBySheet(({ [activeTab]: _applied, ...rest }) => rest);
+        onToast(`${done} ただし結果を取り直せなかったため、表示は変更前のままです: ${String(e)}`);
+      }
     } catch (e) {
-      onToast(`コミットエラー: ${String(e)}`);
+      onToast(`反映できませんでした: ${String(e)}`);
+    } finally {
+      setCommitting(false);
     }
   };
 
@@ -1382,7 +1430,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             {/* 編集: 行追加・削除・セル編集。変更があるときだけ「反映 / 取消」を出す */}
             <button
               className="icon-mini-btn"
-              title="行追加 — 新規行を追加"
+              title={editBlock ?? "行追加 — 新規行を追加"}
               disabled={isReadOnly}
               onClick={handleAddRow}
             >
@@ -1390,7 +1438,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             </button>
             <button
               className="icon-mini-btn"
-              title="行削除 — 選択行の削除マーク切替"
+              title={editBlock ?? "行削除 — 選択行の削除マーク切替"}
               disabled={isReadOnly || !normSel}
               onClick={handleDeleteRowToggle}
             >
@@ -1398,18 +1446,23 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
             </button>
             <button
               className="icon-mini-btn"
-              title="セル編集 (ダブルクリック / Enter でも編集可能)"
+              title={editBlock ?? "セル編集 (ダブルクリック / Enter でも編集可能)"}
               disabled={isReadOnly}
               onClick={handleStartEditActiveCell}
             >
               <Pencil size={13} className="ico-blue" />
             </button>
+            {editability && !editability.editable && (
+              <span className="rt-noedit" title={editability.detail}>
+                編集不可<span className="rt-noedit-why">: {editability.label}</span>
+              </span>
+            )}
             {stagedCount > 0 && (
               <>
                 <button
                   className="rt-pill commit"
                   title={`編集した内容を DB に反映（コミット）: ${stagedCount}件`}
-                  disabled={isReadOnly}
+                  disabled={isReadOnly || committing}
                   onClick={handleCommitEdits}
                 >
                   <Check size={13} strokeWidth={2.5} /> 反映 {stagedCount}件
@@ -1954,7 +2007,7 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                     onDoubleClick={() => {
                       if (!isReadOnly) handleAddRow();
                     }}
-                    title={isReadOnly ? "0件" : "ダブルクリックまたは「+」で行を追加"}
+                    title={editBlock ? `0件 — ${editBlock}` : "ダブルクリックまたは「+」で行を追加"}
                   >
                     <td className="row-num-td">-</td>
                     {currentSheet.result.columns.map((_, ci) => (
@@ -2126,8 +2179,8 @@ export const ResultPane: React.FC<ResultPaneProps> = ({
                               });
                             }}
                             onDoubleClick={() => {
-                              if (isReadOnly) {
-                                onToast("保護ロック中のためセル編集できません。");
+                              if (editBlock) {
+                                onToast(editBlock);
                                 return;
                               }
                               setEditingCell({

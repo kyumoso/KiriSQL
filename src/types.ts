@@ -124,6 +124,15 @@ export interface BatchStatementItem {
   result: QueryResult;
   /** 行を Rust 側にも保管しているときの ID（コピー・ファイル出力で行を送り返さずに済む） */
   resultId?: string;
+  /** 実行したときの DB / スキーマ（結果を編集するとき、どのテーブルの行かを決めるのに使う） */
+  schema?: string;
+}
+
+/** 結果グリッドの編集を反映する 1 文 */
+export interface ResultEditStatement {
+  sql: string;
+  /** UPDATE / DELETE。ちょうど 1 行に当たらなければ全部取り消す */
+  expectOneRow: boolean;
 }
 
 export type TransactionState = "open" | "closed" | "unknown";

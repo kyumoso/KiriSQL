@@ -7347,6 +7347,20 @@ label.share-row:hover {
 [data-theme="dark"] .rt-pill.commit {
   color: #4ceaa0;
 }
+.rt-noedit {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: help;
+}
+@media (max-width: 1000px) {
+  .rt-noedit-why {
+    display: none;
+  }
+}
 .export-menu {
   min-width: 260px;
 }

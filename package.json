@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && node scripts/check-css.mjs && vite build",
+    "test:result-edit": "node --experimental-strip-types scripts/test-result-edit.mjs",
     "check:css": "node scripts/check-css.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
