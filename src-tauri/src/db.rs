@@ -615,7 +615,7 @@ fn streamed_status_message(n: usize, cut: Option<RowCut>, ms: f64) -> String {
     }
 }
 
-async fn execute_raw_mysql(
+pub(crate) async fn execute_raw_mysql(
     conn: &mut MySqlConnection,
     sql: &str,
     max_rows: Option<usize>,
@@ -708,7 +708,7 @@ async fn execute_single_mysql(pool: &MySqlPool, sql: &str) -> QueryResult {
     }
 }
 
-async fn execute_raw_pg(
+pub(crate) async fn execute_raw_pg(
     conn: &mut PgConnection,
     sql: &str,
     max_rows: Option<usize>,
@@ -801,7 +801,7 @@ async fn execute_single_pg(pool: &PgPool, sql: &str) -> QueryResult {
     }
 }
 
-fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) -> QueryResult {
+pub(crate) fn execute_single_sqlite(conn: &SqliteConn, sql: &str, max_rows: Option<usize>) -> QueryResult {
     let start = Instant::now();
     let trimmed = crate::sql_utils::strip_leading_comments(sql);
     let upper = trimmed.to_uppercase();
@@ -2804,6 +2804,7 @@ pub async fn execute_sql_batch(
             ));
             items.push(BatchStatementItem {
                 result_id: None,
+                schema: None,
                 sql: span.statement.clone(),
                 preview,
                 result: QueryResult {
@@ -2868,6 +2869,7 @@ pub async fn execute_sql_batch(
             preview,
             result: res,
             result_id: None,
+            schema: Some(schema.clone()),
         });
 
         if is_err && stop_on_error {

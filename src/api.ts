@@ -121,6 +121,9 @@ export const api = {
     invoke<void>("close_tab_connection", { profileId, tabId }),
   executeDmlBatch: (profileId: string, statements: string[], jobId?: string) =>
     invoke<number>("execute_dml_batch", { profileId, statements, jobId: jobId ?? null }),
+  /** 結果グリッドの編集を、その結果を取り出したタブの接続で反映する */
+  applyResultEdits: (profileId: string, tabId: string, statements: import("./types").ResultEditStatement[]) =>
+    invoke<{ applied: number; inTransaction: boolean }>("apply_result_edits", { profileId, tabId, statements }),
   executeExplain: (profileId: string, sql: string) =>
     invoke<import("./types").ExplainResult>("execute_explain", { profileId, sql }),
   /** 実行中のクエリ一覧（MySQL / PostgreSQL のみ） */

@@ -8,6 +8,7 @@ mod models;
 mod onepassword;
 mod privileges;
 mod processes;
+mod result_edit;
 mod result_store;
 mod routines;
 mod settings;
@@ -366,6 +367,17 @@ async fn execute_dml_batch(
     job_id: Option<String>,
 ) -> Result<usize, String> {
     db::execute_dml_batch(&app, &state, &profile_id, statements, job_id).await
+}
+
+/// 結果グリッドの編集を、その結果を取り出したタブの接続で反映する
+#[tauri::command]
+async fn apply_result_edits(
+    state: State<'_, AppState>,
+    profile_id: String,
+    tab_id: String,
+    statements: Vec<result_edit::ResultEditStatement>,
+) -> Result<result_edit::ResultEditResponse, String> {
+    result_edit::apply_result_edits(&state, &profile_id, &tab_id, statements).await
 }
 
 #[tauri::command]
@@ -990,6 +1002,7 @@ pub fn run() {
             execute_sql_files_batch,
             cancel_file_batch,
             execute_dml_batch,
+            apply_result_edits,
             run_data_diff,
             cancel_data_diff,
             data_diff_sql_text,

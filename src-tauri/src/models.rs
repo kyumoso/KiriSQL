@@ -258,6 +258,9 @@ pub struct BatchStatementItem {
     /// 行を Rust 側にも保管しているときの ID（result_store.rs。コピー・ファイル出力で行を送り返さずに済む）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_id: Option<String>,
+    /// 実行したときの DB / スキーマ（結果を編集するとき、どのテーブルの行かを決めるのに使う）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -12,6 +12,7 @@ import {
   type SqlSafetyAssessment,
 } from "../sqlSafetyAndBind";
 import type {
+  BatchStatementItem,
   ConnectionProfile,
   DmlPreviewResponse,
   ExplainResult,
@@ -456,6 +457,50 @@ export function useSqlExecution({
     }
   };
 
+  /**
+   * 結果グリッドの編集を反映したあと、その結果の SELECT だけを流し直して差し替える。
+   * エディタの内容は実行しない（続けて書いてある UPDATE などをもう一度流さないため）。
+   */
+  const refetchResult = async (item: BatchStatementItem): Promise<void> => {
+    if (!activeProfile) throw new Error("接続先が選ばれていません");
+    const tabId = activeTab.id;
+    if (executingTabsRef.current.has(tabId)) throw new Error("このタブで別のSQLを実行中です");
+    executingTabsRef.current.add(tabId);
+    setExecutingTabs((prev) => ({ ...prev, [tabId]: true }));
+    try {
+      const res = await api.executeSqlBatch({
+        profileId: activeProfile.id,
+        tabId,
+        fullText: item.sql,
+        selectedStart: null,
+        selectedEnd: null,
+        mode: "all",
+        stopOnError: true,
+        rollbackOnError: false,
+      });
+      const next = res.items[0];
+      if (!next || next.result.isError) {
+        throw new Error(next?.result.statusMessage ?? "結果がありません");
+      }
+      patchTab(tabId, {
+        lastBatch: activeTab.lastBatch.map((b) => (b === item ? next : b)),
+        lastTotalMs: res.totalMs,
+      });
+      const txState = res.transactionState ?? (res.inTransaction ? "open" : "closed");
+      setTxStateByTab((prev) => ({
+        ...prev,
+        [tabId]: {
+          ...(prev[tabId] ?? { totalStatements: 1, stoppedAtIndex: null, autoRolledBack: false }),
+          inTransaction: res.inTransaction ?? false,
+          transactionState: txState,
+        },
+      }));
+    } finally {
+      executingTabsRef.current.delete(tabId);
+      setExecutingTabs((prev) => ({ ...prev, [tabId]: false }));
+    }
+  };
+
   /** フォルダ一括実行の結果をアクティブタブのトランザクション状態へ反映 */
   const applyFileBatchTxMeta = (res: FileBatchExecutionResponse) => {
     setTxStateByTab((prev) => ({
@@ -501,6 +546,7 @@ export function useSqlExecution({
     cancelExecution,
     explain,
     runTxCommand,
+    refetchResult,
     applyFileBatchTxMeta,
     forgetTab,
   };

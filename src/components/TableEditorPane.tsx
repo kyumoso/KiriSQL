@@ -189,11 +189,12 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
     return false;
   };
 
-  const loadData = async (overrideWhere?: string, overrideLimit?: number) => {
+  /** 取得できたら true（失敗の内容はここで表示する） */
+  const loadData = async (overrideWhere?: string, overrideLimit?: number): Promise<boolean> => {
     const w = (overrideWhere !== undefined ? overrideWhere : whereClause).trim();
     if (w && hasUnquotedSemicolon(w)) {
       onToast("WHERE 条件にセミコロン (;) を含む複文は指定できません。");
-      return;
+      return false;
     }
     setLoading(true);
     try {
@@ -227,8 +228,10 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
         setValueCacheVer((v) => v + 1);
         if (w) setWhereHistory(pushWhereHistory(historyKey, w));
       }
+      return true;
     } catch (e) {
       onToast(`テーブル読込エラー: ${String(e)}`);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -702,6 +705,7 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
               columnLogicalMap={columnLogicalMap}
               engine={engine}
               profileId={profileId}
+              tabId={`table-${table.schema}.${table.name}`}
               connectionName={connectionName}
               isReadOnly={isReadOnly}
               tables={allTables}
@@ -710,7 +714,9 @@ export const TableEditorPane: React.FC<TableEditorPaneProps> = ({
               primaryKeyColumns={pkColumns}
               notNullColumns={nnColumns}
               onToast={onToast}
-              onReloadCurrentQuery={() => loadData()}
+              onReloadCurrentQuery={async () => {
+                if (!(await loadData())) throw new Error("テーブルを読み込めませんでした");
+              }}
             />
           </div>
         </div>

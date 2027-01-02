@@ -602,6 +602,7 @@ kbd {
 
     <div class="legend">
       <div class="legend-item"><strong><span class="pin">1</span> 直接編集・行追加/削除・一括コミット</strong>ツールバーの <code>+</code>（行追加）、<code>-</code>（行削除）、<code>✎</code> またはダブルクリック（セル編集）で変更をステージし、変更があるときに出る「反映 N件」で一括コミット、「取消」で全破棄します。表示は「表 / 縦 / グラフ」で切り替え、ファイル保存は「保存▾」（Excel / CSV / TSV）から行えます。</div>
+      <div class="legend-item"><strong>SQL の実行結果を編集できる条件</strong><code>SELECT *</code> など、1 つのテーブルの全列をそのまま取得した結果は編集でき、「反映」で実テーブルに書き込みます（<code>WHERE</code>・<code>ORDER BY</code>・<code>LIMIT</code> は付けられます）。一部の列だけ・式や別名・結合・集計・<code>DISTINCT</code>・<code>UNION</code>・ビューの結果は編集できず、ツールバーに「編集不可」と理由が出ます。タブでトランザクションを開いているときは、反映した内容も <code>COMMIT</code> するまで確定しません。</div>
       <div class="legend-item"><strong><span class="pin green">2</span> ソート・選択・範囲集計</strong>カラムヘッダ押下で昇順→降順→解除ソート。左上 <code>No</code> クリックまたは <kbd>⌘A</kbd> で全選択、行番号ドラッグで行選択、<code>Shift+ヘッダクリック</code> で列選択。ドラッグ選択時は合計・平均・最小・最大を自動集計します。</div>
       <div class="legend-item"><strong>矢印キーでの移動</strong>セルを選んで <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> で移動、<kbd>⇧</kbd> を押しながらで範囲選択、<kbd>⌘</kbd> を押しながらで端まで移動します。<kbd>PageUp</kbd> / <kbd>PageDown</kbd> / <kbd>Home</kbd> / <kbd>End</kbd> も使えます。</div>
       <div class="legend-item"><strong>Excel からの貼り付け</strong>Excel でセルをコピーし、表のセルを選んで <kbd>⌘V</kbd> で右下へ貼り付けます。最後の行を超えた分は新しい行になります。1 セルだけコピーしたときは、選択範囲すべてに同じ値が入ります。空のセルは NULL、数値の列の桁区切りカンマは外します。「反映」を押すまで DB は変わりません。</div>
